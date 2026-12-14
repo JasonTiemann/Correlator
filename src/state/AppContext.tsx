@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { groupEntriesByItemAndDate } from '../lib/aggregate'
 import { newId, todayKey } from '../lib/dates'
-import { auth, AuthRequiredError, HEALTH_SCOPE_URLS } from '../lib/google/auth'
+import { auth, AuthRequiredError, HEALTH_SCOPE_URLS, redirectAuthError } from '../lib/google/auth'
 import { changedEntries, getHealthIdentity, syncHealthItems } from '../lib/google/health'
 import { apiFetch } from '../lib/google/http'
 import { SheetsStore } from '../lib/google/sheets'
@@ -35,15 +35,18 @@ function entryTimestampFor(date: string): string {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [phase, setPhase] = useState<Phase>('signed-out')
-  const [loadingMessage, setLoadingMessage] = useState('')
+  // Start in "loading" when a previous session exists so the sign-in screen doesn't flash.
+  const [phase, setPhase] = useState<Phase>(() => (auth.hasSession() ? 'loading' : 'signed-out'))
+  const [loadingMessage, setLoadingMessage] = useState(() =>
+    auth.hasSession() ? 'Restoring your session…' : '',
+  )
   const [user, setUser] = useState<UserInfo | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [entries, setEntries] = useState<Entry[]>([])
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const [sheetUrl, setSheetUrl] = useState<string | null>(null)
   const [pendingWrites, setPendingWrites] = useState(0)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(redirectAuthError || null)
   const [sessionExpired, setSessionExpired] = useState(false)
   const [health, setHealth] = useState<HealthState>({
     connected: false,
@@ -124,12 +127,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [handleFailure, load],
   )
 
-  const signIn = useCallback(async () => {
-    setError(null)
+  /**
+   * Starts a session. Interactive by default; with `restore` it reuses a stored
+   * token or silently re-authorizes, and quietly falls back to the sign-in screen.
+   */
+  const startSession = useCallback(
+    async (restore: boolean) => {
+    if (!restore) setError(null)
     setPhase('loading')
     try {
-      setLoadingMessage('Signing in with Google…')
-      await auth.signIn('core')
+      setLoadingMessage(restore ? 'Restoring your session…' : 'Signing in with Google…')
+      if (!restore) await auth.signIn('core')
+      else if (!auth.isSignedIn('core')) await auth.signIn('core', { prompt: 'none' })
       const info = await apiFetch<{ email?: string; name?: string; picture?: string }>(
         'core',
         'https://www.googleapis.com/oauth2/v3/userinfo',
@@ -146,12 +155,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLoadingMessage('Loading your data…')
       await load(store)
       setSessionExpired(false)
+      if (await auth.restoreHealth()) {
+        setHealth((h) => ({ ...h, connected: true, granted: auth.grantedHealthGroups() }))
+      }
       setPhase('ready')
     } catch (err) {
       setPhase('signed-out')
-      handleFailure(err)
+      if (!restore) handleFailure(err)
     }
-  }, [handleFailure, load])
+    },
+    [handleFailure, load],
+  )
+
+  const signIn = useCallback(() => startSession(false), [startSession])
+
+  // Restore the previous session after a refresh instead of asking to sign in again.
+  const restoreAttempted = useRef(false)
+  useEffect(() => {
+    if (restoreAttempted.current || !auth.hasSession()) return
+    restoreAttempted.current = true
+    void startSession(true)
+  }, [startSession])
 
   const signOut = useCallback(() => {
     auth.signOut()
@@ -329,39 +353,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setHealth((h) => ({ ...h, connected: false, granted: [], message: null, errors: {} }))
   }, [])
 
-  const setHealthMetric = useCallback(
-    async (key: string, on: boolean) => {
-      const metric = HEALTH_METRICS_BY_KEY[key]
-      if (!metric) return
-      const existing = itemsRef.current.find((i) => i.source === 'health' && i.healthKey === key)
-      let next = itemsRef.current
-      if (existing) {
-        if (existing.enabled === on) return
-        const updated = { ...existing, enabled: on }
-        next = next.map((i) => (i.id === existing.id ? updated : i))
-        itemsRef.current = next
-        await updateItem(updated)
-      } else if (on) {
-        const item: Item = {
-          id: newId(),
-          name: metric.label,
-          type: 'value',
-          unit: metric.unit,
-          min: null,
-          max: null,
-          source: 'health',
-          healthKey: key,
-          enabled: true,
-          createdAt: new Date().toISOString(),
+  /**
+   * Turns many Google Health metrics on or off at once: one optimistic state
+   * update, one sheet write and (when turning on) one sync for the whole batch.
+   */
+  const setHealthMetrics = useCallback(
+    async (keys: string[], on: boolean) => {
+      const toCreate: Item[] = []
+      const toUpdate: Item[] = []
+      for (const key of new Set(keys)) {
+        const metric = HEALTH_METRICS_BY_KEY[key]
+        if (!metric) continue
+        const existing = itemsRef.current.find((i) => i.source === 'health' && i.healthKey === key)
+        if (existing) {
+          if (existing.enabled !== on) toUpdate.push({ ...existing, enabled: on })
+        } else if (on) {
+          toCreate.push({
+            id: newId(),
+            name: metric.label,
+            type: 'value',
+            unit: metric.unit,
+            min: null,
+            max: null,
+            source: 'health',
+            healthKey: key,
+            enabled: true,
+            createdAt: new Date().toISOString(),
+          })
         }
-        next = [...next, item]
-        itemsRef.current = next
-        setItems((prev) => [...prev, item])
-        await persist((s) => s.addItem(item))
       }
+      if (toCreate.length === 0 && toUpdate.length === 0) return
+
+      const updatedById = new Map(toUpdate.map((i) => [i.id, i]))
+      const apply = (list: Item[]) => [...list.map((i) => updatedById.get(i.id) ?? i), ...toCreate]
+      const next = apply(itemsRef.current)
+      itemsRef.current = next // visible to the sync below before React re-renders
+      setItems(apply)
+
+      await persist(async (s) => {
+        await s.updateItems(toUpdate)
+        if (toCreate.length > 0) await s.addItems(toCreate)
+      })
       if (on && auth.isSignedIn('health')) await runHealthSync(next)
     },
-    [persist, runHealthSync, updateItem],
+    [persist, runHealthSync],
+  )
+
+  const setHealthMetric = useCallback(
+    (key: string, on: boolean) => setHealthMetrics([key], on),
+    [setHealthMetrics],
   )
 
   const value = useMemo<AppContextValue>(
@@ -394,6 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       connectHealth,
       disconnectHealth,
       setHealthMetric,
+      setHealthMetrics,
       syncHealth,
     }),
     [
@@ -424,6 +465,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       connectHealth,
       disconnectHealth,
       setHealthMetric,
+      setHealthMetrics,
       syncHealth,
     ],
   )

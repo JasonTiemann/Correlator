@@ -75,6 +75,8 @@ export interface AppContextValue {
   connectHealth(reconsent?: boolean): Promise<void>
   disconnectHealth(): void
   setHealthMetric(key: string, on: boolean): Promise<void>
+  /** Batch version of `setHealthMetric` (one write + one sync). */
+  setHealthMetrics(keys: string[], on: boolean): Promise<void>
   syncHealth(): Promise<void>
 }
 

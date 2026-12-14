@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { getClientId, setClientId } from '../lib/google/auth'
+import { promptInstall, usePwa } from '../lib/pwa'
 import { useApp } from '../state/app'
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
@@ -11,13 +10,40 @@ function formatHour(h: number): string {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
+function InstallCard() {
+  const { canInstall, installed, needsIosInstructions } = usePwa()
+  if (installed || (!canInstall && !needsIosInstructions)) return null
+  return (
+    <section className="card stack-sm">
+      <h2>Install Correlator</h2>
+      {canInstall ? (
+        <>
+          <p className="muted">
+            Add Correlator to your home screen or desktop for a full-screen app that opens
+            instantly.
+          </p>
+          <div>
+            <button className="btn primary" onClick={() => void promptInstall()}>
+              Install app
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">
+          To install on iPhone or iPad, tap the <strong>Share</strong> button in Safari, then{' '}
+          <strong>Add to Home Screen</strong>.
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function SettingsPage() {
   const { user, sheetUrl, settings, saveSettings, signOut, reload } = useApp()
-  const [clientId, setClientIdState] = useState(getClientId())
-  const [saved, setSaved] = useState(false)
-
   return (
     <div className="stack">
+      <InstallCard />
+
       <section className="card stack-sm">
         <h2>Account</h2>
         <div className="row gap center-v">
@@ -88,35 +114,6 @@ export function SettingsPage() {
         </label>
       </section>
 
-      <section className="card stack-sm">
-        <h2>Google OAuth client</h2>
-        <p className="muted small-text">
-          Stored only in this browser. Changing it takes effect the next time you sign in.
-        </p>
-        <label className="field">
-          <span>Client ID</span>
-          <input
-            value={clientId}
-            onChange={(e) => {
-              setClientIdState(e.target.value)
-              setSaved(false)
-            }}
-            spellCheck={false}
-          />
-        </label>
-        <div className="row gap center-v">
-          <button
-            className="btn"
-            onClick={() => {
-              setClientId(clientId)
-              setSaved(true)
-            }}
-          >
-            Save client ID
-          </button>
-          {saved && <span className="muted small-text">Saved. Sign out and back in to use it.</span>}
-        </div>
-      </section>
     </div>
   )
 }

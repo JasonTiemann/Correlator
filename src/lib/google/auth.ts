@@ -71,6 +71,7 @@ interface GisOauth2 {
     client_id: string
     scope: string
     prompt?: string
+    include_granted_scopes?: boolean
     login_hint?: string
     callback: (resp: GisTokenResponse) => void
     error_callback?: (err: { type?: string; message?: string }) => void
@@ -84,23 +85,115 @@ declare global {
   }
 }
 
-const CLIENT_ID_KEY = 'correlator.googleClientId'
 const HINT_KEY = 'correlator.loginHint'
+const TOKENS_KEY = 'correlator.tokens'
+/** Set while the user is signed in; lets us silently restore the session after a refresh. */
+const SESSION_KEY = 'correlator.hasSession'
 
-export function getClientId(): string {
-  const stored = localStorage.getItem(CLIENT_ID_KEY)?.trim()
-  if (stored) return stored
-  return (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() ?? ''
+type Prompt = '' | 'none' | 'consent' | 'select_account'
+
+/** Message from a failed server-side sign-in (`?auth_error=…`), if we were just redirected back. */
+export let redirectAuthError = ''
+
+// Returning from the server sign-in flow: remember the session and tidy the URL.
+if (typeof location !== 'undefined') {
+  const params = new URLSearchParams(location.search)
+  if (params.has('auth') || params.has('auth_error')) {
+    if (params.get('auth') === 'ok') localStorage.setItem(SESSION_KEY, '1')
+    const err = params.get('auth_error')
+    if (err) {
+      redirectAuthError =
+        err === 'access_denied'
+          ? 'Google sign-in was cancelled.'
+          : err === 'no_refresh_token'
+            ? 'Google did not allow a long-lived sign-in. Remove Correlator from your Google Account permissions and try again.'
+            : `Google sign-in failed (${err}). Try again.`
+    }
+    params.delete('auth')
+    params.delete('auth_error')
+    const query = params.toString()
+    history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`)
+  }
 }
 
-export function setClientId(id: string): void {
-  const trimmed = id.trim()
-  if (trimmed) localStorage.setItem(CLIENT_ID_KEY, trimmed)
-  else localStorage.removeItem(CLIENT_ID_KEY)
+function loadStoredTokens(): Record<AuthService, TokenState | null> {
+  const empty: Record<AuthService, TokenState | null> = { core: null, health: null }
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY)
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as Partial<Record<AuthService, TokenState | null>>
+    for (const service of ['core', 'health'] as const) {
+      const t = parsed[service]
+      if (
+        t &&
+        typeof t.accessToken === 'string' &&
+        typeof t.expiresAt === 'number' &&
+        Array.isArray(t.scopes) &&
+        t.expiresAt - Date.now() > 60_000
+      ) {
+        empty[service] = t
+      }
+    }
+  } catch {
+    /* corrupt or unavailable storage: start signed out */
+  }
+  return empty
+}
+
+export function getClientId(): string {
+  return (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() ?? ''
 }
 
 export function getLoginHint(): string {
   return localStorage.getItem(HINT_KEY) ?? ''
+}
+
+// ---- Optional server (long-lived sessions) -----------------------------------
+//
+// When the app is served by `server/index.mjs` with Google credentials
+// configured, sign-in uses the authorization-code flow: the server keeps an
+// encrypted refresh token in an HttpOnly cookie (14 days, sliding) and hands the
+// browser fresh one-hour access tokens. Without it (e.g. plain static hosting),
+// we fall back to browser-only Google Identity Services.
+
+interface BackendConfig {
+  enabled: boolean
+  clientId?: string
+}
+
+const apiUrl = (path: string) => new URL(`api/auth/${path}`, document.baseURI).href
+
+let backendPromise: Promise<BackendConfig | null> | null = null
+
+function detectBackend(): Promise<BackendConfig | null> {
+  backendPromise ??= (async () => {
+    try {
+      const res = await fetch(apiUrl('config'), {
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!(res.headers.get('content-type') ?? '').includes('json')) return null // static host / dev server
+      if (!res.ok) return null
+      const config = (await res.json()) as BackendConfig
+      return config.enabled ? config : null
+    } catch {
+      // Offline or slow: don't cache, so the next attempt can detect it properly.
+      backendPromise = null
+      return null
+    }
+  })()
+  return backendPromise
+}
+
+async function backendPost(path: string, body: unknown): Promise<Response> {
+  return fetch(apiUrl(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Correlator' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+    keepalive: true,
+  })
 }
 
 let gisPromise: Promise<GisOauth2> | null = null
@@ -129,7 +222,8 @@ function loadGis(): Promise<GisOauth2> {
 type Listener = () => void
 
 class Authenticator {
-  private tokens: Record<AuthService, TokenState | null> = { core: null, health: null }
+  // Restored from localStorage so a refresh within the token lifetime needs no re-auth.
+  private tokens: Record<AuthService, TokenState | null> = loadStoredTokens()
   private listeners = new Set<Listener>()
   private inflight: Partial<Record<AuthService, Promise<TokenState>>> = {}
   private healthScopeRequest: string[] = Object.values(HEALTH_SCOPE_URLS)
@@ -141,6 +235,19 @@ class Authenticator {
 
   private emit() {
     this.listeners.forEach((fn) => fn())
+  }
+
+  private persistTokens() {
+    try {
+      localStorage.setItem(TOKENS_KEY, JSON.stringify(this.tokens))
+    } catch {
+      /* storage unavailable: session just won't survive a refresh */
+    }
+  }
+
+  /** True if the user was signed in before this page load (tokens may have expired). */
+  hasSession(): boolean {
+    return localStorage.getItem(SESSION_KEY) === '1'
   }
 
   getToken(service: AuthService): TokenState | null {
@@ -163,7 +270,7 @@ class Authenticator {
   /** Interactive (or silent when already consented) token request. */
   async signIn(
     service: AuthService,
-    opts: { prompt?: '' | 'consent' | 'select_account'; scopes?: string[] } = {},
+    opts: { prompt?: Prompt; scopes?: string[] } = {},
   ): Promise<TokenState> {
     const existing = this.inflight[service]
     if (existing) return existing
@@ -174,12 +281,72 @@ class Authenticator {
     return p
   }
 
+  /** Re-attaches a previously connected Google Health grant (server sessions only). */
+  async restoreHealth(): Promise<boolean> {
+    if (this.isSignedIn('health')) return true
+    if (!(await detectBackend())) return false
+    try {
+      return (await this.refreshViaBackend('health')) !== null
+    } catch {
+      return false
+    }
+  }
+
+  private setToken(service: AuthService, state: TokenState) {
+    this.tokens[service] = state
+    if (service === 'core') localStorage.setItem(SESSION_KEY, '1')
+    this.persistTokens()
+    this.emit()
+  }
+
+  /** Exchanges the 14-day session cookie for a fresh access token; null if there is no session. */
+  private async refreshViaBackend(service: AuthService): Promise<TokenState | null> {
+    const res = await backendPost('token', { service })
+    if (res.status === 401) return null
+    if (!res.ok) throw new Error('Could not refresh your Google session. Try again.')
+    const body = (await res.json()) as { accessToken: string; expiresIn: number; scopes: string[] }
+    const state: TokenState = {
+      accessToken: body.accessToken,
+      expiresAt: Date.now() + body.expiresIn * 1000,
+      scopes: body.scopes,
+    }
+    this.setToken(service, state)
+    return state
+  }
+
+  private async requestViaBackend(
+    service: AuthService,
+    opts: { prompt?: Prompt; scopes?: string[] },
+  ): Promise<TokenState> {
+    if (opts.prompt !== 'consent') {
+      const refreshed = await this.refreshViaBackend(service)
+      if (refreshed) return refreshed
+    }
+    if (opts.prompt === 'none') throw new AuthRequiredError(service)
+
+    // No usable session: full-page trip through Google, which comes back signed in.
+    const query = new URLSearchParams({
+      service,
+      return: `${location.pathname}${location.search}`,
+    })
+    if (service === 'health') {
+      query.set('scopes', (opts.scopes ?? this.healthScopeRequest).join(' '))
+    }
+    if (opts.prompt === 'consent') query.set('force', '1')
+    const hint = getLoginHint()
+    if (hint) query.set('hint', hint)
+    location.assign(`${apiUrl('start')}?${query}`)
+    return new Promise<TokenState>(() => {}) // the page is navigating away
+  }
+
   private async request(
     service: AuthService,
-    opts: { prompt?: '' | 'consent' | 'select_account'; scopes?: string[] },
+    opts: { prompt?: Prompt; scopes?: string[] },
   ): Promise<TokenState> {
+    if (await detectBackend()) return this.requestViaBackend(service, opts)
+
     const clientId = getClientId()
-    if (!clientId) throw new Error('Add your Google OAuth client ID in Settings first.')
+    if (!clientId) throw new Error('Google OAuth client ID is not configured (set VITE_GOOGLE_CLIENT_ID).')
     const oauth2 = await loadGis()
     const scopes =
       opts.scopes ?? (service === 'core' ? CORE_SCOPES : this.healthScopeRequest)
@@ -191,6 +358,10 @@ class Authenticator {
         client_id: clientId,
         scope: scopes.join(' '),
         prompt: opts.prompt ?? '',
+        // GIS defaults this to true, which unions every scope the user ever granted this client
+        // (Drive, profile, ...) into the request. Google rejects health scopes combined with other
+        // scopes ("scopes that cannot be requested together"), so keep each grant separate.
+        include_granted_scopes: false,
         ...(hint ? { login_hint: hint } : {}),
         callback: (resp) => {
           if (resp.error || !resp.access_token) {
@@ -202,8 +373,7 @@ class Authenticator {
             expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000,
             scopes: (resp.scope ?? '').split(' ').filter(Boolean),
           }
-          this.tokens[service] = state
-          this.emit()
+          this.setToken(service, state)
           resolve(state)
         },
         error_callback: (err) => {
@@ -229,9 +399,10 @@ class Authenticator {
     if (t && t.expiresAt - Date.now() > 60_000) return t.accessToken
     if (!t) throw new AuthRequiredError(service)
     try {
-      return (await this.signIn(service, { prompt: '' })).accessToken
+      return (await this.signIn(service, { prompt: 'none' })).accessToken
     } catch {
       this.tokens[service] = null
+      this.persistTokens()
       this.emit()
       throw new AuthRequiredError(service, 'Your Google session expired. Sign in again.')
     }
@@ -255,13 +426,25 @@ class Authenticator {
   signOut() {
     this.tokens = { core: null, health: null }
     localStorage.removeItem(HINT_KEY)
+    localStorage.removeItem(SESSION_KEY)
+    localStorage.removeItem(TOKENS_KEY)
+    this.forgetOnServer()
     this.emit()
   }
 
   /** Stops using the health grant in this session. */
   disconnectHealth() {
     this.tokens.health = null
+    this.persistTokens()
+    this.forgetOnServer('health')
     this.emit()
+  }
+
+  /** Clears the 14-day session cookie(s) when a server is in use. */
+  private forgetOnServer(service?: AuthService) {
+    void detectBackend().then((backend) => {
+      if (backend) return backendPost('logout', { service }).catch(() => {})
+    })
   }
 }
 

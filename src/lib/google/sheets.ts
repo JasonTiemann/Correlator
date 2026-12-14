@@ -316,6 +316,37 @@ export class SheetsStore {
     })
   }
 
+  addItems(items: Item[]): Promise<void> {
+    return this.enqueue(() => this.appendRows('Items', items.map(itemToRow)))
+  }
+
+  /** Overwrites many items with a single row lookup and a single write. */
+  updateItems(items: Item[]): Promise<void> {
+    if (items.length === 0) return Promise.resolve()
+    return this.enqueue(async () => {
+      const index = await this.rowIndex('Items')
+      const toAppend: Row[] = []
+      const updates: { range: string; values: Row[] }[] = []
+      for (const item of items) {
+        const row = index.get(item.id)
+        if (row) {
+          updates.push({
+            range: `Items!A${row}:${lastColumn('Items')}${row}`,
+            values: [itemToRow(item)],
+          })
+        } else {
+          toAppend.push(itemToRow(item))
+        }
+      }
+      if (updates.length > 0) {
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
+          body: { valueInputOption: 'RAW', data: updates },
+        })
+      }
+      await this.appendRows('Items', toAppend)
+    })
+  }
+
   /** Removes the item and every entry that belongs to it. */
   deleteItem(itemId: string): Promise<void> {
     return this.enqueue(async () => {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { HealthPage } from './components/HealthPage'
 import { HistoryPage } from './components/HistoryPage'
 import { ItemsPage } from './components/ItemsPage'
+import { PwaNotices } from './components/PwaNotices'
 import { SettingsPage } from './components/SettingsPage'
 import { SignInScreen } from './components/SignInScreen'
 import { TrackPage } from './components/TrackPage'
@@ -49,6 +50,15 @@ function Banners() {
 }
 
 export default function App() {
+  return (
+    <>
+      <Screens />
+      <PwaNotices />
+    </>
+  )
+}
+
+function Screens() {
   const { phase, loadingMessage } = useApp()
   const [page, setPage] = useState<PageId>('track')
 

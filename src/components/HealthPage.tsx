@@ -5,11 +5,27 @@ import { useApp } from '../state/app'
 const GROUP_ORDER: HealthScopeGroup[] = ['activity', 'metrics', 'nutrition', 'sleep']
 
 export function HealthPage() {
-  const { health, items, connectHealth, disconnectHealth, setHealthMetric, syncHealth, settings } =
-    useApp()
+  const {
+    health,
+    items,
+    connectHealth,
+    disconnectHealth,
+    setHealthMetric,
+    setHealthMetrics,
+    syncHealth,
+    settings,
+  } = useApp()
 
   const itemFor = (key: string) =>
     items.find((i) => i.source === 'health' && i.healthKey === key)
+  const isOn = (key: string) => !!itemFor(key)?.enabled
+
+  // Before connecting every metric can be chosen; afterwards only those whose permission was granted.
+  const canSelect = (group: HealthScopeGroup) => !health.connected || health.granted.includes(group)
+  const selectable = HEALTH_METRICS.filter((m) => canSelect(m.scope))
+  const selectedCount = selectable.filter((m) => isOn(m.key)).length
+  const allSelected = selectable.length > 0 && selectedCount === selectable.length
+  const someSelected = selectedCount > 0 && !allSelected
 
   return (
     <div className="stack">
@@ -84,12 +100,56 @@ export function HealthPage() {
         )}
       </section>
 
+      <section className="card">
+        <div className="metric-row select-all">
+          <div className="grow">
+            <strong>Select all</strong>
+            <div className="muted small-text">
+              {selectedCount} of {selectable.length} metrics selected
+            </div>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              ref={(el) => {
+                if (el) el.indeterminate = someSelected
+              }}
+              disabled={selectable.length === 0}
+              onChange={() =>
+                void setHealthMetrics(
+                  selectable.map((m) => m.key),
+                  !allSelected,
+                )
+              }
+              aria-label="Select all Google Health metrics"
+            />
+            <span className="slider" />
+          </label>
+        </div>
+      </section>
+
       {GROUP_ORDER.map((group) => {
         const metrics = HEALTH_METRICS.filter((m) => m.scope === group)
-        const granted = !health.connected || health.granted.includes(group)
+        const granted = canSelect(group)
+        const groupAllOn = metrics.every((m) => isOn(m.key))
         return (
           <section key={group} className="card stack-sm">
-            <h3>{HEALTH_SCOPE_LABELS[group]}</h3>
+            <div className="item-head">
+              <h3>{HEALTH_SCOPE_LABELS[group]}</h3>
+              <button
+                className="btn small ghost"
+                disabled={!granted}
+                onClick={() =>
+                  void setHealthMetrics(
+                    metrics.map((m) => m.key),
+                    !groupAllOn,
+                  )
+                }
+              >
+                {groupAllOn ? 'Clear all' : 'Select all'}
+              </button>
+            </div>
             <ul className="plain-list metric-list">
               {metrics.map((m) => {
                 const item = itemFor(m.key)
