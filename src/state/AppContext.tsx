@@ -217,6 +217,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         healthKey: '',
         enabled: true,
         createdAt: new Date().toISOString(),
+        categories: input.categories,
       }
       setItems((prev) => [...prev, item])
       await persist((s) => s.addItem(item))
@@ -245,7 +246,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const addEntry = useCallback(
     async (input: NewEntryInput) => {
-      const entry: Entry = { id: newId(), ...input }
+      const entry: Entry = { id: newId(), ...input, choices: input.choices ?? {} }
       setEntries((prev) => [...prev, entry])
       await persist((s) => s.addEntries([entry]))
     },
@@ -271,12 +272,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
 
   const toggleBoolean = useCallback(
-    async (itemId: string, date: string) => {
+    async (itemId: string, date: string, choices?: Record<string, string>) => {
       const existing = entriesRef.current.filter((e) => e.itemId === itemId && e.date === date)
       if (existing.length > 0) {
         await deleteEntries(existing.map((e) => e.id))
       } else {
-        await addEntry({ itemId, date, timestamp: entryTimestampFor(date), value: 1 })
+        await addEntry({ itemId, date, timestamp: entryTimestampFor(date), value: 1, choices })
       }
     },
     [addEntry, deleteEntries],
@@ -379,6 +380,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             healthKey: key,
             enabled: true,
             createdAt: new Date().toISOString(),
+            categories: [],
           })
         }
       }

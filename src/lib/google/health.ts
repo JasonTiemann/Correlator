@@ -195,6 +195,7 @@ export function toHealthEntries(item: Item, days: DayValue[]): Entry[] {
     timestamp: healthEntryTimestamp(d.date),
     date: d.date,
     value: d.value,
+    choices: {},
   }))
 }
 

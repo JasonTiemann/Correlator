@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { cleanCategories } from '../lib/categories'
 import { useApp } from '../state/app'
 import {
   ITEM_TYPE_HELP,
   ITEM_TYPE_LABELS,
   type Item,
+  type ItemCategory,
   type ItemType,
 } from '../types'
+import { CategoriesEditor } from './CategoriesEditor'
 
-const TYPES: ItemType[] = ['boolean', 'percent', 'timestamp', 'value']
+const TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
 
 function parseBound(text: string): number | null | 'invalid' {
   if (text.trim() === '') return null
@@ -15,14 +18,28 @@ function parseBound(text: string): number | null | 'invalid' {
   return Number.isFinite(n) ? n : 'invalid'
 }
 
-function NewItemForm() {
+/** Native modal dialog: gives us focus trapping, Esc to close and a backdrop for free. */
+function NewItemModal({ onClose }: { onClose: () => void }) {
   const { addItem } = useApp()
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [type, setType] = useState<ItemType>('boolean')
   const [unit, setUnit] = useState('')
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
+  const [categories, setCategories] = useState<ItemCategory[]>([])
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    // The guard keeps React StrictMode's double effect run from throwing.
+    if (dialog && !dialog.open) dialog.showModal()
+    nameRef.current?.focus()
+  }, [])
+
+  // Closing through the element restores focus to the "New Item" tile; its `close` event unmounts us.
+  const close = () => dialogRef.current?.close()
 
   const submit = () => {
     const trimmed = name.trim()
@@ -37,92 +54,126 @@ function NewItemForm() {
       lo = a
       hi = b
     }
+    const cleaned = cleanCategories(categories)
+    if ('error' in cleaned) return setError(cleaned.error)
     setError(null)
     void addItem({
       name: trimmed,
       type,
-      unit: type === 'boolean' || type === 'timestamp' || type === 'percent' ? '' : unit,
+      unit: type === 'boolean' || type === 'timestamp' ? '' : unit,
       min: lo,
       max: hi,
+      categories: cleaned.categories,
     })
-    setName('')
-    setUnit('')
-    setMin('')
-    setMax('')
+    close()
   }
 
   return (
-    <form
-      className="card stack-sm"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
+    <dialog
+      ref={dialogRef}
+      className="modal"
+      aria-labelledby="new-item-title"
+      onClose={onClose}
+      // Clicks on the backdrop land on the dialog element itself, not on its content.
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close()
       }}
     >
-      <h2>New item</h2>
-      <label className="field">
-        <span>Name</span>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Meditated, Energy, Coffee, Weight"
-          maxLength={80}
-        />
-      </label>
-
-      <fieldset className="type-picker">
-        <legend>Category</legend>
-        {TYPES.map((t) => (
-          <label key={t} className={`type-option ${type === t ? 'selected' : ''}`}>
-            <input
-              type="radio"
-              name="item-type"
-              value={t}
-              checked={type === t}
-              onChange={() => setType(t)}
-            />
-            <strong>{ITEM_TYPE_LABELS[t]}</strong>
-            <span className="muted">{ITEM_TYPE_HELP[t]}</span>
-          </label>
-        ))}
-      </fieldset>
-
-      {type === 'value' && (
-        <div className="row gap wrap">
-          <label className="field grow">
-            <span>Unit (optional)</span>
-            <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="kg, cups, hrs…" />
-          </label>
-          <label className="field grow">
-            <span>Minimum (optional)</span>
-            <input
-              type="number"
-              step="any"
-              value={min}
-              onChange={(e) => setMin(e.target.value)}
-              placeholder="no limit"
-            />
-          </label>
-          <label className="field grow">
-            <span>Maximum (optional)</span>
-            <input
-              type="number"
-              step="any"
-              value={max}
-              onChange={(e) => setMax(e.target.value)}
-              placeholder="no limit"
-            />
-          </label>
+      <form
+        className="stack-sm"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className="row modal-header">
+          <h2 id="new-item-title">New item</h2>
+          <button type="button" className="btn small ghost" onClick={close}>
+            Close
+          </button>
         </div>
-      )}
+        <label className="field">
+          <span>Name</span>
+          <input
+            ref={nameRef}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Meditated, Energy, Coffee, Weight"
+            maxLength={80}
+          />
+        </label>
 
-      {error && <p className="field-error">{error}</p>}
-      <div>
-        <button className="btn primary" type="submit">
-          Add item
-        </button>
-      </div>
-    </form>
+        <fieldset className="type-picker">
+          <legend>Type</legend>
+          {TYPES.map((t) => (
+            <label key={t} className={`type-option ${type === t ? 'selected' : ''}`}>
+              <input
+                type="radio"
+                name="item-type"
+                value={t}
+                checked={type === t}
+                onChange={() => setType(t)}
+              />
+              <strong>{ITEM_TYPE_LABELS[t]}</strong>
+              <span className="muted">{ITEM_TYPE_HELP[t]}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        {type === 'value' && (
+          <div className="row gap wrap">
+            <label className="field grow">
+              <span>Unit (optional)</span>
+              <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="kg, cups, hrs…" />
+            </label>
+            <label className="field grow">
+              <span>Minimum (optional)</span>
+              <input
+                type="number"
+                step="any"
+                value={min}
+                onChange={(e) => setMin(e.target.value)}
+                placeholder="no limit"
+              />
+            </label>
+            <label className="field grow">
+              <span>Maximum (optional)</span>
+              <input
+                type="number"
+                step="any"
+                value={max}
+                onChange={(e) => setMax(e.target.value)}
+                placeholder="no limit"
+              />
+            </label>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setUnit('%')
+                setMin('0')
+                setMax('100')
+              }}
+            >
+              Use 0–100 %
+            </button>
+          </div>
+        )}
+
+        <CategoriesEditor value={categories} onChange={setCategories} />
+
+        {error && <p className="field-error">{error}</p>}
+        <div className="row gap">
+          <button className="btn primary" type="submit">
+            Add item
+          </button>
+          <button className="btn ghost" type="button" onClick={close}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </dialog>
   )
 }
 
@@ -133,6 +184,7 @@ function ItemRow({ item }: { item: Item }) {
   const [unit, setUnit] = useState(item.unit)
   const [min, setMin] = useState(item.min?.toString() ?? '')
   const [max, setMax] = useState(item.max?.toString() ?? '')
+  const [categories, setCategories] = useState<ItemCategory[]>(item.categories)
   const [error, setError] = useState<string | null>(null)
   const count = entries.reduce((n, e) => (e.itemId === item.id ? n + 1 : n), 0)
 
@@ -148,6 +200,12 @@ function ItemRow({ item }: { item: Item }) {
       lo = a
       hi = b
     }
+    let nextCategories = item.categories
+    if (item.source === 'manual') {
+      const cleaned = cleanCategories(categories)
+      if ('error' in cleaned) return setError(cleaned.error)
+      nextCategories = cleaned.categories
+    }
     setError(null)
     void updateItem({
       ...item,
@@ -155,6 +213,7 @@ function ItemRow({ item }: { item: Item }) {
       unit: item.source === 'manual' && item.type === 'value' ? unit.trim() : item.unit,
       min: lo,
       max: hi,
+      categories: nextCategories,
     })
     setEditing(false)
   }
@@ -189,7 +248,27 @@ function ItemRow({ item }: { item: Item }) {
                 <span>Maximum</span>
                 <input type="number" step="any" value={max} onChange={(e) => setMax(e.target.value)} />
               </label>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setUnit('%')
+                  setMin('0')
+                  setMax('100')
+                }}
+              >
+                Use 0–100 %
+              </button>
             </div>
+          )}
+          {item.source === 'manual' && (
+            <>
+              <CategoriesEditor value={categories} onChange={setCategories} />
+              <p className="muted small-text">
+                Past entries keep the options they were logged with. Renaming one starts a new
+                option from now on.
+              </p>
+            </>
           )}
           {error && <p className="field-error">{error}</p>}
           <div className="row gap">
@@ -201,6 +280,7 @@ function ItemRow({ item }: { item: Item }) {
               onClick={() => {
                 setEditing(false)
                 setError(null)
+                setCategories(item.categories)
               }}
             >
               Cancel
@@ -227,6 +307,15 @@ function ItemRow({ item }: { item: Item }) {
                   · {count} {count === 1 ? 'entry' : 'entries'}
                 </span>
               </div>
+              {item.categories.length > 0 && (
+                <ul className="category-summary muted small-text">
+                  {item.categories.map((c) => (
+                    <li key={c.name}>
+                      <strong>{c.name}:</strong> {c.options.join(' / ')}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
             <div className="row gap">
               <label className="switch" title={item.enabled ? 'Tracking' : 'Paused'}>
@@ -254,19 +343,22 @@ function ItemRow({ item }: { item: Item }) {
 
 export function ItemsPage() {
   const { items } = useApp()
+  const [creating, setCreating] = useState(false)
   return (
     <div className="stack">
-      <NewItemForm />
       <h2 className="section-title">Your items</h2>
-      {items.length === 0 ? (
-        <p className="muted">No items yet. Add one above to get started.</p>
-      ) : (
-        <ul className="stack plain-list">
-          {items.map((item) => (
-            <ItemRow key={item.id} item={item} />
-          ))}
-        </ul>
-      )}
+      <ul className="stack plain-list">
+        <li>
+          <button type="button" className="new-item-tile" onClick={() => setCreating(true)}>
+            <span aria-hidden>+</span> New Item
+          </button>
+        </li>
+        {items.map((item) => (
+          <ItemRow key={item.id} item={item} />
+        ))}
+      </ul>
+      {items.length === 0 && <p className="muted">No items yet. Add one to get started.</p>}
+      {creating && <NewItemModal onClose={() => setCreating(false)} />}
     </div>
   )
 }

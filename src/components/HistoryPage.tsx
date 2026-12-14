@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react'
 import type { PageId } from '../App'
 import { dailyValue, formatItemValue, formatNumber } from '../lib/aggregate'
+import {
+  breakdownLabel,
+  breakdownsOf,
+  filterByBreakdown,
+  formatChoices,
+  type Breakdown,
+} from '../lib/categories'
 import { addDays, dayRange, formatShortDate, formatTime, todayKey } from '../lib/dates'
 import { useApp } from '../state/app'
 import type { Entry, Item, Settings } from '../types'
@@ -19,7 +26,7 @@ function BarChart({ item, points }: { item: Item; points: Point[] }) {
   const padB = 22
   const padT = 8
   const values = points.map((p) => p.value).filter((v): v is number => v !== null)
-  const hi = item.type === 'percent' ? 100 : Math.max(1, ...values, item.max ?? -Infinity)
+  const hi = Math.max(1, ...values, item.max ?? -Infinity)
   const lo = item.type === 'value' ? Math.min(0, ...values) : 0
   const span = hi - lo || 1
   const bw = (W - padL) / Math.max(points.length, 1)
@@ -85,9 +92,10 @@ function buildPoints(
   days: string[],
   byDate: Map<string, Entry[]> | undefined,
   settings: Settings,
+  breakdown: Breakdown | null,
 ): Point[] {
   return days.map((date) => {
-    const es = byDate?.get(date) ?? []
+    const es = filterByBreakdown(byDate?.get(date) ?? [], breakdown)
     // Untracked days are gaps, except booleans/counters where "nothing" is a real zero.
     const v = dailyValue(item, es, date, settings)
     return { date, value: v }
@@ -98,6 +106,8 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
   const { items, grouped, settings, deleteEntries } = useApp()
   const [selected, setSelected] = useState<string>('')
   const [range, setRange] = useState<(typeof RANGES)[number]>(30)
+  // Index into the item's breakdowns; -1 means the item as a whole.
+  const [breakdownIndex, setBreakdownIndex] = useState(-1)
 
   const item = items.find((i) => i.id === selected) ?? items[0]
   const days = useMemo(() => {
@@ -118,10 +128,12 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
   }
 
   const byDate = grouped.get(item.id)
-  const points = buildPoints(item, days, byDate, settings)
+  const breakdowns = breakdownsOf(item)
+  const breakdown = breakdowns[breakdownIndex] ?? null
+  const points = buildPoints(item, days, byDate, settings, breakdown)
   const s = stats(item, points)
-  const recent = [...(byDate?.values() ?? [])]
-    .flat()
+  const recent = filterByBreakdown([...(byDate?.values() ?? [])].flat(), breakdown)
+  const recentEntries = recent
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
     .slice(0, 25)
 
@@ -130,7 +142,13 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
       <div className="card row gap wrap">
         <label className="field grow">
           <span>Item</span>
-          <select value={item.id} onChange={(e) => setSelected(e.target.value)}>
+          <select
+            value={item.id}
+            onChange={(e) => {
+              setSelected(e.target.value)
+              setBreakdownIndex(-1)
+            }}
+          >
             {items.map((i) => (
               <option key={i.id} value={i.id}>
                 {i.name}
@@ -139,6 +157,22 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
             ))}
           </select>
         </label>
+        {breakdowns.length > 0 && (
+          <label className="field grow">
+            <span>Sub-category</span>
+            <select
+              value={breakdownIndex}
+              onChange={(e) => setBreakdownIndex(Number(e.target.value))}
+            >
+              <option value={-1}>All entries</option>
+              {breakdowns.map((b, i) => (
+                <option key={breakdownLabel(b)} value={i}>
+                  {breakdownLabel(b)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="field">
           <span>Range</span>
           <div className="segmented" role="group" aria-label="Date range">
@@ -186,15 +220,18 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
         )}
       </section>
 
-      {item.source === 'manual' && recent.length > 0 && (
+      {item.source === 'manual' && recentEntries.length > 0 && (
         <section className="card stack-sm">
           <h3>Recent entries</h3>
           <ul className="entry-list wide">
-            {recent.map((e) => (
+            {recentEntries.map((e) => (
               <li key={e.id}>
                 <span className="entry-time">
                   {formatShortDate(e.date)} · {formatTime(e.timestamp)}
                 </span>
+                {formatChoices(item, e.choices) && (
+                  <span className="entry-choices">{formatChoices(item, e.choices)}</span>
+                )}
                 <span className="entry-value">
                   {item.type === 'timestamp' || item.type === 'boolean'
                     ? ''

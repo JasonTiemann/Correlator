@@ -3,7 +3,7 @@ import type { PageId } from '../App'
 import { addDays, formatDayLabel, todayKey } from '../lib/dates'
 import { useApp } from '../state/app'
 import type { Entry, Item } from '../types'
-import { BooleanCard, HealthRow, PercentCard, TimestampCard, ValueCard } from './ItemCards'
+import { BooleanCard, HealthRow, TimestampCard, ValueCard } from './ItemCards'
 
 const EMPTY: Entry[] = []
 
@@ -70,8 +70,6 @@ export function TrackPage({ onNavigate }: { onNavigate: (p: PageId) => void }) {
         switch (item.type) {
           case 'boolean':
             return <BooleanCard key={item.id} {...props} />
-          case 'percent':
-            return <PercentCard key={item.id} {...props} />
           case 'timestamp':
             return <TimestampCard key={item.id} {...props} />
           case 'value':

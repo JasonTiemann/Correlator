@@ -1,8 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { dailyValue, formatItemValue, formatNumber } from '../lib/aggregate'
+import { dailyValue, formatItemValue, formatWithUnit } from '../lib/aggregate'
+import { formatChoices } from '../lib/categories'
 import { combineDateAndTime, formatTime, timeInputValue, todayKey } from '../lib/dates'
 import { useApp } from '../state/app'
 import type { Entry, Item, Settings } from '../types'
+import { ChoicePicker } from './ChoicePicker'
+import { useChoices } from './useChoices'
 
 interface CardProps {
   item: Item
@@ -33,12 +36,11 @@ function EntryList({
       {sorted.map((e) => (
         <li key={e.id}>
           <span className="entry-time">{formatTime(e.timestamp)}</span>
+          {formatChoices(item, e.choices) && (
+            <span className="entry-choices">{formatChoices(item, e.choices)}</span>
+          )}
           {showValue && e.value !== null && (
-            <span className="entry-value">
-              {item.type === 'percent'
-                ? `${formatNumber(e.value, 1)}%`
-                : `${formatNumber(e.value)}${item.unit ? ` ${item.unit}` : ''}`}
-            </span>
+            <span className="entry-value">{formatWithUnit(e.value, item.unit)}</span>
           )}
           <button
             className="icon-btn"
@@ -77,12 +79,19 @@ function CardShell({
 export function BooleanCard({ item, date, entries, settings }: CardProps) {
   const { toggleBoolean } = useApp()
   const done = (dailyValue(item, entries, date, settings) ?? 0) > 0
+  const { choices, pick, reset } = useChoices(item)
+  const recorded = done ? formatChoices(item, entries[0]?.choices ?? {}) : ''
   return (
-    <CardShell item={item} summary={done ? 'Done' : 'Not yet'}>
+    <CardShell item={item} summary={done ? (recorded ? `Done · ${recorded}` : 'Done') : 'Not yet'}>
+      {/* Choices are fixed once logged; untick to log again with different ones. */}
+      {!done && <ChoicePicker item={item} choices={choices} onPick={pick} />}
       <button
         className={`toggle-btn ${done ? 'on' : ''}`}
         aria-pressed={done}
-        onClick={() => void toggleBoolean(item.id, date)}
+        onClick={() => {
+          void toggleBoolean(item.id, date, choices)
+          reset()
+        }}
       >
         {done ? '✓ Happened' : 'Mark as happened'}
       </button>
@@ -90,74 +99,20 @@ export function BooleanCard({ item, date, entries, settings }: CardProps) {
   )
 }
 
-export function PercentCard({ item, date, entries, settings }: CardProps) {
-  const { addEntry } = useApp()
-  const [value, setValue] = useState(50)
-  const [time, setTime] = useState<string | null>(null)
-  const avg = dailyValue(item, entries, date, settings)
-
-  const log = () => {
-    const t = time ?? defaultTime(date)
-    void addEntry({
-      itemId: item.id,
-      date,
-      timestamp: combineDateAndTime(date, t).toISOString(),
-      value,
-    })
-    setTime(null)
-  }
-
-  return (
-    <CardShell item={item} summary={avg === null ? 'No entries' : `Day: ${formatItemValue(item, avg)}`}>
-      <div className="percent-row">
-        <input
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={value}
-          onChange={(e) => setValue(Number(e.target.value))}
-          aria-label={`${item.name} percent`}
-        />
-        <input
-          className="num-input"
-          type="number"
-          min={0}
-          max={100}
-          value={value}
-          onChange={(e) => setValue(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
-          aria-label={`${item.name} percent value`}
-        />
-        <span className="muted">%</span>
-      </div>
-      <div className="row gap">
-        <label className="inline-field">
-          <span className="muted">at</span>
-          <input
-            type="time"
-            value={time ?? defaultTime(date)}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        </label>
-        <button className="btn primary" onClick={log}>
-          Log {value}%
-        </button>
-      </div>
-      <EntryList entries={entries} item={item} showValue />
-    </CardShell>
-  )
-}
-
 export function TimestampCard({ item, date, entries, settings }: CardProps) {
   const { addEntry } = useApp()
   const [time, setTime] = useState<string | null>(null)
+  const { choices, pick, reset } = useChoices(item)
   const count = dailyValue(item, entries, date, settings) ?? 0
 
-  const logAt = (iso: string) =>
-    void addEntry({ itemId: item.id, date, timestamp: iso, value: null })
+  const logAt = (iso: string) => {
+    void addEntry({ itemId: item.id, date, timestamp: iso, value: null, choices })
+    reset()
+  }
 
   return (
     <CardShell item={item} summary={count === 1 ? '1 time' : `${count} times`}>
+      <ChoicePicker item={item} choices={choices} onPick={pick} />
       <div className="row gap">
         {date === todayKey() && (
           <button className="btn primary" onClick={() => logAt(new Date().toISOString())}>
@@ -190,8 +145,23 @@ export function TimestampCard({ item, date, entries, settings }: CardProps) {
 export function ValueCard({ item, date, entries, settings }: CardProps) {
   const { addEntry } = useApp()
   const [text, setText] = useState('')
+  const [time, setTime] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { choices, pick, reset } = useChoices(item)
   const latest = dailyValue(item, entries, date, settings)
+
+  // A fully bounded range (e.g. a 0-100 percent) is easiest to set with a slider.
+  const slider =
+    item.min !== null && item.max !== null && item.min < item.max
+      ? { min: item.min, max: item.max }
+      : null
+  const typed = Number(text)
+  const sliderValue = !slider
+    ? 0
+    : text.trim() !== '' && Number.isFinite(typed)
+      ? Math.min(slider.max, Math.max(slider.min, typed))
+      : (slider.min + slider.max) / 2
+  const sliderStep = slider && Number.isInteger(slider.min) && Number.isInteger(slider.max) ? 1 : 'any'
 
   const rangeHint =
     item.min !== null && item.max !== null
@@ -221,15 +191,38 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
     void addEntry({
       itemId: item.id,
       date,
-      timestamp: combineDateAndTime(date, defaultTime(date)).toISOString(),
+      timestamp: combineDateAndTime(date, time ?? defaultTime(date)).toISOString(),
       value: n,
+      choices,
     })
+    setTime(null)
+    reset()
   }
 
   return (
-    <CardShell item={item} summary={latest === null ? 'No value' : formatItemValue(item, latest)}>
+    <CardShell
+      item={item}
+      summary={latest === null ? 'No value' : `Day: ${formatItemValue(item, latest)}`}
+    >
+      <ChoicePicker item={item} choices={choices} onPick={pick} />
+      {slider && (
+        <div className="slider-row">
+          <input
+            type="range"
+            min={slider.min}
+            max={slider.max}
+            step={sliderStep}
+            value={sliderValue}
+            onChange={(e) => {
+              setText(e.target.value)
+              setError(null)
+            }}
+            aria-label={`${item.name} slider`}
+          />
+        </div>
+      )}
       <form
-        className="row gap"
+        className="row gap wrap"
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
@@ -253,6 +246,14 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
           aria-invalid={error ? true : undefined}
         />
         {item.unit && <span className="muted">{item.unit}</span>}
+        <label className="inline-field">
+          <span className="muted">at</span>
+          <input
+            type="time"
+            value={time ?? defaultTime(date)}
+            onChange={(e) => setTime(e.target.value)}
+          />
+        </label>
         <button className="btn primary" type="submit">
           Save
         </button>

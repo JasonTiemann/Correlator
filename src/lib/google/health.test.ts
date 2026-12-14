@@ -130,6 +130,7 @@ describe('changedEntries', () => {
     timestamp: 't',
     date: '2026-03-10',
     value,
+    choices: {},
   })
 
   it('returns only new or changed entries', () => {

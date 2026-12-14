@@ -4,16 +4,18 @@ import { dayStartAt } from './dates'
 const HOUR_MS = 3_600_000
 
 /**
- * Time-weighted average of a day's percent entries.
+ * Time-weighted average of a day's numeric entries.
  *
  * Each entry is weighted by the hours since the previous entry. The first
  * entry is weighted by the hours since the day's start (default 8am). An entry
  * logged before the day start therefore carries no weight; if every entry has
  * zero weight we fall back to a plain average so the day still has a value.
+ * A day with a single entry is simply that entry's value (so one-per-day Google
+ * Health values pass through unchanged).
  *
  * Returns null when there are no entries.
  */
-export function percentDayValue(
+export function timeWeightedDayValue(
   entries: Pick<Entry, 'timestamp' | 'value'>[],
   date: string,
   dayStartHour: number,
@@ -52,16 +54,8 @@ export function dailyValue(
       return dayEntries.length > 0 ? 1 : 0
     case 'timestamp':
       return dayEntries.length
-    case 'percent':
-      return percentDayValue(dayEntries, date, settings.dayStartHour)
-    case 'value': {
-      let latest: Entry | null = null
-      for (const e of dayEntries) {
-        if (e.value === null) continue
-        if (!latest || e.timestamp >= latest.timestamp) latest = e
-      }
-      return latest ? latest.value : null
-    }
+    case 'value':
+      return timeWeightedDayValue(dayEntries, date, settings.dayStartHour)
   }
 }
 
@@ -83,16 +77,21 @@ export function formatNumber(n: number, maxDecimals = 2): string {
   })
 }
 
+/** A number with its unit; "%" hugs the number ("40%"), other units are spaced ("3 kg"). */
+export function formatWithUnit(value: number, unit: string): string {
+  const n = formatNumber(value)
+  if (!unit) return n
+  return unit === '%' ? `${n}%` : `${n} ${unit}`
+}
+
 export function formatItemValue(item: Item, value: number | null): string {
   if (value === null) return '—'
   switch (item.type) {
     case 'boolean':
       return value ? 'Yes' : 'No'
-    case 'percent':
-      return `${formatNumber(value, 1)}%`
     case 'timestamp':
       return value === 1 ? '1 time' : `${formatNumber(value, 0)} times`
     case 'value':
-      return item.unit ? `${formatNumber(value)} ${item.unit}` : formatNumber(value)
+      return formatWithUnit(value, item.unit)
   }
 }

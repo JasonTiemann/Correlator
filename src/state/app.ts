@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { HealthScopeGroup } from '../lib/google/auth'
 import { ApiError } from '../lib/google/http'
-import type { Entry, Item, ItemType, Settings } from '../types'
+import type { Entry, Item, ItemCategory, ItemType, Settings } from '../types'
 
 export type Phase = 'signed-out' | 'loading' | 'ready'
 
@@ -17,6 +17,7 @@ export interface NewItemInput {
   unit: string
   min: number | null
   max: number | null
+  categories: ItemCategory[]
 }
 
 export interface NewEntryInput {
@@ -24,6 +25,8 @@ export interface NewEntryInput {
   date: string
   timestamp: string
   value: number | null
+  /** Category name -> option. Omit for items without categories. */
+  choices?: Record<string, string>
 }
 
 export interface HealthState {
@@ -67,7 +70,8 @@ export interface AppContextValue {
   addEntry(input: NewEntryInput): Promise<void>
   updateEntry(entry: Entry): Promise<void>
   deleteEntries(ids: string[]): Promise<void>
-  toggleBoolean(itemId: string, date: string): Promise<void>
+  /** Logs the day as done (with `choices`), or removes it if it already is. */
+  toggleBoolean(itemId: string, date: string, choices?: Record<string, string>): Promise<void>
 
   saveSettings(settings: Settings): Promise<void>
 

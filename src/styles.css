@@ -350,7 +350,7 @@ input[type='range'] {
   flex: 1;
   accent-color: var(--accent);
 }
-.percent-row {
+.slider-row {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -605,8 +605,91 @@ input[type='range'] {
 .entry-list.wide .entry-value {
   margin-left: auto;
 }
+.entry-choices {
+  color: var(--muted);
+}
 .entry-value {
   font-weight: 700;
+}
+
+/* Sub-category pickers on a tracking card */
+.choice-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.choice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.choice-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.choice-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.choice-btn {
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.85rem;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.choice-btn.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.choice-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Sub-category editor (new item / edit item) */
+.categories-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.categories-editor legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0;
+  margin-bottom: 0.3rem;
+}
+.categories-editor p {
+  margin: 0;
+}
+.category-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+}
+.category-box .row {
+  align-items: flex-end;
+}
+.category-summary {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
 }
 
 .health-list {
@@ -664,6 +747,56 @@ input[type='range'] {
 .type-option:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Same footprint as an item card, so it reads as "the next item" in the list. */
+.new-item-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 4.25rem;
+  padding: 1rem;
+  background: transparent;
+  color: var(--accent);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.new-item-tile:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.new-item-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Modal (native <dialog>) */
+.modal {
+  width: min(34rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  margin: auto;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+}
+.modal::backdrop {
+  background: rgb(10 14 30 / 55%);
+}
+.modal-header {
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.modal-header h2 {
+  margin: 0;
 }
 
 .item-row.disabled {

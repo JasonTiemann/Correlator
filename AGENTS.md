@@ -4,7 +4,7 @@ Context for AI agents working on Correlator. Read this before changing code.
 
 ## What this is
 
-Correlator is a personal tracking PWA: log daily items (yes/no, percent, timestamps, numbers), pull in Google Health data, and look for correlations between them. The user's data lives in **their own Google Sheet** (`Correlator Data`, created in their Drive). There is no application database.
+Correlator is a personal tracking PWA: log daily items (yes/no, timestamps, numbers incl. percents), pull in Google Health data, and look for correlations between them. The user's data lives in **their own Google Sheet** (`Correlator Data`, created in their Drive). There is no application database.
 
 Stack: React 19 + TypeScript (strict) + Vite, plain CSS (`src/styles.css`), Vitest, oxlint. One tiny optional Node server (`server/`) with **no dependencies**. The only runtime dependencies are `react` and `react-dom`; keep it that way unless there is a strong reason.
 
@@ -47,11 +47,12 @@ scripts/generate-icons.mjs Builds PNG icons from the same artwork as favicon.svg
 
 ### Data model
 
-- **Item** types: `boolean`, `percent` (0-100, time-weighted over the day), `timestamp` (event count per day), `value` (any number, optional min/max). Source is `manual` or `health`.
-- **Entry**: `{ id, itemId, timestamp (ISO), date (local YYYY-MM-DD), value }`.
-- `aggregate.ts` defines the per-day number: boolean -> 1/0, timestamp -> count, percent -> time-weighted average from `dayStartHour` (default 8), value -> latest entry of the day.
+- **Item** types: `boolean`, `timestamp` (event count per day), `value` (any number, optional min/max/unit; a percent is just a value with min 0, max 100, unit `%`). There is no separate `percent` type: `rowToItem` maps legacy `percent` rows in existing sheets to that 0-100 `%` value item. Source is `manual` or `health`.
+- **Entry**: `{ id, itemId, timestamp (ISO), date (local YYYY-MM-DD), value, choices }`.
+- **Sub-categories**: an item may have `categories` (`{ name, options[] }`, e.g. Amount: A little / A lot). Each entry stores `choices` (category name -> option); the Track cards show them as one input, defaulting to each category's first option. The item as a whole stays the unit for general correlation, and `lib/categories.ts` (`breakdownsOf` + `filterByBreakdown`, fed into `dailyValue`) yields one per-day series per option. Choices are stored by label, so renaming an option does not rewrite past entries. Health items have none.
+- `aggregate.ts` defines the per-day number: boolean -> 1/0, timestamp -> count, value -> time-weighted average from `dayStartHour` (default 8; a single entry is just its value, which is how once-per-day Health values pass through).
 - **Date keys are local calendar days**, not UTC. Use `src/lib/dates.ts`; do not derive day keys with `toISOString().slice(0, 10)` except where a UTC offset has been applied deliberately (see `sleepEndDate`).
-- Google Sheet tabs: `Items`, `Entries`, `Settings`. Column order is defined by `ITEM_HEADERS` / `ENTRY_HEADERS` / `SETTINGS_HEADERS` in `sheets.ts`. **Changing columns is a data migration for real users' spreadsheets.** Only append new columns at the end, make `rowTo*` tolerant of old rows, and update `sheets.test.ts`. Settings are written to the fixed range `Settings!A2:B3`, so adding a setting means updating that range too.
+- Google Sheet tabs: `Items`, `Entries`, `Settings`. Column order is defined by `ITEM_HEADERS` / `ENTRY_HEADERS` / `SETTINGS_HEADERS` in `sheets.ts`. **Changing columns is a data migration for real users' spreadsheets.** Only append new columns at the end, make `rowTo*` tolerant of old rows, and update `sheets.test.ts`. `Items.categories` and `Entries.choices` are JSON text cells (empty = none); `SheetsStore.attach` rewrites the Items/Entries header rows so spreadsheets created before a column existed get its header. Settings are written to the fixed range `Settings!A2:B3`, so adding a setting means updating that range too.
 
 ### State and persistence pattern
 

@@ -1,6 +1,15 @@
-export type ItemType = 'boolean' | 'percent' | 'timestamp' | 'value'
+export type ItemType = 'boolean' | 'timestamp' | 'value'
 
 export type ItemSource = 'manual' | 'health'
+
+/**
+ * A named group of options on an item (e.g. "Amount": A lot / A little). Each
+ * entry records one option per category; the first option is the default when logging.
+ */
+export interface ItemCategory {
+  name: string
+  options: string[]
+}
 
 export interface Item {
   id: string
@@ -8,7 +17,7 @@ export interface Item {
   type: ItemType
   /** Display unit, e.g. "kg" or "glasses". Optional. */
   unit: string
-  /** Value items only: allowed range. null means unbounded. */
+  /** Value items only: allowed range (a percent is just 0-100). null means unbounded. */
   min: number | null
   max: number | null
   source: ItemSource
@@ -17,6 +26,8 @@ export interface Item {
   /** Disabled items are hidden from tracking and skipped by Health sync. */
   enabled: boolean
   createdAt: string
+  /** Optional sub-categories, each tracked as its own input but grouped under this item. */
+  categories: ItemCategory[]
 }
 
 export interface Entry {
@@ -26,12 +37,14 @@ export interface Entry {
   timestamp: string
   /** Local calendar day (YYYY-MM-DD) the entry belongs to. */
   date: string
-  /** Boolean: 1. Percent: 0-100. Timestamp: null. Value: any number. */
+  /** Boolean: 1. Timestamp: null. Value: any number. */
   value: number | null
+  /** Category name -> chosen option, for items that have categories. Otherwise empty. */
+  choices: Record<string, string>
 }
 
 export interface Settings {
-  /** Hour (0-23) at which a day "starts" for time-weighting percent items. */
+  /** Hour (0-23) at which a day "starts" for time-weighting value items. */
   dayStartHour: number
   /** How many days back a Google Health sync fetches. */
   healthSyncDays: number
@@ -44,14 +57,12 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   boolean: 'Yes / No',
-  percent: 'Percent',
   timestamp: 'Timestamp',
   value: 'Value',
 }
 
 export const ITEM_TYPE_HELP: Record<ItemType, string> = {
   boolean: 'Did it happen today, or not?',
-  percent: 'A 0–100 level you can update through the day. Days are time-weighted.',
   timestamp: 'An action you log as it happens, any number of times a day.',
-  value: 'Any number, optionally limited to a range.',
+  value: 'Any number you can update through the day, e.g. weight, energy 0–100 or a percent. Days are time-weighted.',
 }

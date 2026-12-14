@@ -79,7 +79,7 @@ export function SettingsPage() {
       <section className="card stack-sm">
         <h2>Tracking</h2>
         <label className="field">
-          <span>Day starts at (used to time-weight Percent items)</span>
+          <span>Day starts at (used to time-weight Value items)</span>
           <select
             value={settings.dayStartHour}
             onChange={(e) => void saveSettings({ ...settings, dayStartHour: Number(e.target.value) })}
@@ -92,7 +92,7 @@ export function SettingsPage() {
           </select>
         </label>
         <p className="muted small-text">
-          A percent entry counts for the hours since your previous entry that day. The first entry
+          A value entry counts for the hours since your previous entry that day. The first entry
           counts for the hours since this time.
         </p>
         <label className="field">

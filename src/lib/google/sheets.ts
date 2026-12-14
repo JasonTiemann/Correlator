@@ -1,5 +1,11 @@
 import type { Entry, Item, ItemSource, ItemType, Settings } from '../../types'
 import { DEFAULT_SETTINGS } from '../../types'
+import {
+  parseCategories,
+  parseChoices,
+  serializeCategories,
+  serializeChoices,
+} from '../categories'
 import { apiFetch } from './http'
 
 export const SPREADSHEET_TITLE = 'Correlator Data'
@@ -18,8 +24,9 @@ export const ITEM_HEADERS = [
   'healthKey',
   'enabled',
   'createdAt',
+  'categories',
 ] as const
-export const ENTRY_HEADERS = ['id', 'itemId', 'timestamp', 'date', 'value'] as const
+export const ENTRY_HEADERS = ['id', 'itemId', 'timestamp', 'date', 'value', 'choices'] as const
 export const SETTINGS_HEADERS = ['key', 'value'] as const
 
 type Cell = string | number | boolean | null | undefined
@@ -49,7 +56,7 @@ const bool = (c: Cell): boolean => {
   return str(c).trim().toUpperCase() === 'TRUE'
 }
 
-const ITEM_TYPES: ItemType[] = ['boolean', 'percent', 'timestamp', 'value']
+const ITEM_TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
 
 export function itemToRow(i: Item): Row {
   return [
@@ -63,29 +70,35 @@ export function itemToRow(i: Item): Row {
     i.healthKey,
     i.enabled,
     i.createdAt,
+    serializeCategories(i.categories),
   ]
 }
 
 export function rowToItem(r: Row): Item | null {
   const id = str(r[0])
-  const type = str(r[2]) as ItemType
+  const rawType = str(r[2])
+  // Spreadsheets created before percent was merged into value still say "percent".
+  // Their entries are already 0-100, so they become a 0-100 "%" value item.
+  const legacyPercent = rawType === 'percent'
+  const type = (legacyPercent ? 'value' : rawType) as ItemType
   if (!id || !ITEM_TYPES.includes(type)) return null
   return {
     id,
     name: str(r[1]),
     type,
-    unit: str(r[3]),
-    min: num(r[4]),
-    max: num(r[5]),
+    unit: str(r[3]) || (legacyPercent ? '%' : ''),
+    min: num(r[4]) ?? (legacyPercent ? 0 : null),
+    max: num(r[5]) ?? (legacyPercent ? 100 : null),
     source: (str(r[6]) === 'health' ? 'health' : 'manual') as ItemSource,
     healthKey: str(r[7]),
     enabled: r[8] === undefined || r[8] === '' ? true : bool(r[8]),
     createdAt: str(r[9]),
+    categories: parseCategories(r[10]),
   }
 }
 
 export function entryToRow(e: Entry): Row {
-  return [e.id, e.itemId, e.timestamp, e.date, e.value ?? '']
+  return [e.id, e.itemId, e.timestamp, e.date, e.value ?? '', serializeChoices(e.choices)]
 }
 
 export function rowToEntry(r: Row): Entry | null {
@@ -94,7 +107,7 @@ export function rowToEntry(r: Row): Entry | null {
   const timestamp = str(r[2])
   const date = str(r[3])
   if (!id || !itemId || !date) return null
-  return { id, itemId, timestamp, date, value: num(r[4]) }
+  return { id, itemId, timestamp, date, value: num(r[4]), choices: parseChoices(r[5]) }
 }
 
 export function settingsToRows(s: Settings): Row[] {
@@ -212,7 +225,10 @@ export class SheetsStore {
       map = { ...map, ...SheetsStore.idMap(res.replies.map((r) => r.addSheet)) }
     }
     const store = new SheetsStore(spreadsheetId, map)
-    if (missing.length > 0) await store.writeHeaders(missing)
+    // Also refresh Items/Entries headers: columns appended in later versions
+    // (categories, choices) have no header in spreadsheets created earlier.
+    const headerTabs = new Set<TabName>([...missing, 'Items', 'Entries'])
+    await store.writeHeaders([...headerTabs])
     return store
   }
 

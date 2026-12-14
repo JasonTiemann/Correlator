@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Item } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
-import { dailyValue, percentDayValue } from './aggregate'
+import { dailyValue, formatItemValue, timeWeightedDayValue } from './aggregate'
 
 const day = '2026-03-10'
 const at = (h: number, m = 0) => new Date(2026, 2, 10, h, m, 0, 0).toISOString()
 
-describe('percentDayValue', () => {
+describe('timeWeightedDayValue', () => {
   it('returns null with no entries', () => {
-    expect(percentDayValue([], day, 8)).toBeNull()
+    expect(timeWeightedDayValue([], day, 8)).toBeNull()
   })
 
   it('weights the first entry from the day start (8am by default)', () => {
     // Single entry: whatever it is, it is the day's value.
-    expect(percentDayValue([{ timestamp: at(12), value: 40 }], day, 8)).toBe(40)
+    expect(timeWeightedDayValue([{ timestamp: at(12), value: 40 }], day, 8)).toBe(40)
   })
 
   it('weights later entries by time since the previous entry', () => {
     // 9:00 -> 50 (1h since 8am), 11:00 -> 100 (2h since 9am)
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(9), value: 50 },
         { timestamp: at(11), value: 100 },
@@ -30,7 +30,7 @@ describe('percentDayValue', () => {
   })
 
   it('sorts entries by time regardless of input order', () => {
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(11), value: 100 },
         { timestamp: at(9), value: 50 },
@@ -43,7 +43,7 @@ describe('percentDayValue', () => {
 
   it('respects a custom day start hour', () => {
     // Start at 6am: 9:00 -> 50 (3h), 10:00 -> 100 (1h)
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(9), value: 50 },
         { timestamp: at(10), value: 100 },
@@ -56,7 +56,7 @@ describe('percentDayValue', () => {
 
   it('gives zero weight to an entry before the day start and does not go negative', () => {
     // 7:00 is before 8am: weight 0. 10:00 -> 80 weighted 3h since 7:00.
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(7), value: 10 },
         { timestamp: at(10), value: 80 },
@@ -69,7 +69,7 @@ describe('percentDayValue', () => {
 
   it('counts later entries from the previous entry even when the first was before day start', () => {
     // 6:00 -> 20 has no weight (before 8am); 7:00 -> 60 is worth 1h since 6:00.
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(6), value: 20 },
         { timestamp: at(7), value: 60 },
@@ -82,7 +82,7 @@ describe('percentDayValue', () => {
 
   it('falls back to a plain average when every weight is zero', () => {
     // Two entries at the same pre-start instant: both weigh nothing.
-    const v = percentDayValue(
+    const v = timeWeightedDayValue(
       [
         { timestamp: at(6), value: 20 },
         { timestamp: at(6), value: 60 },
@@ -92,7 +92,7 @@ describe('percentDayValue', () => {
     )
     expect(v).toBeCloseTo(40, 6)
     // A lone entry exactly at the day start also has zero weight.
-    expect(percentDayValue([{ timestamp: at(8), value: 30 }], day, 8)).toBe(30)
+    expect(timeWeightedDayValue([{ timestamp: at(8), value: 30 }], day, 8)).toBe(30)
   })
 })
 
@@ -107,6 +107,7 @@ const baseItem: Item = {
   healthKey: '',
   enabled: true,
   createdAt: at(0),
+  categories: [],
 }
 
 const entry = (over: Partial<Entry>): Entry => ({
@@ -115,6 +116,7 @@ const entry = (over: Partial<Entry>): Entry => ({
   timestamp: at(12),
   date: day,
   value: 1,
+  choices: {},
   ...over,
 })
 
@@ -132,22 +134,24 @@ describe('dailyValue', () => {
     expect(dailyValue(item, [], day, DEFAULT_SETTINGS)).toBe(0)
   })
 
-  it('value: uses the latest entry of the day', () => {
-    const es = [
-      entry({ value: 5, timestamp: at(9) }),
-      entry({ value: 9, timestamp: at(18) }),
-      entry({ value: 7, timestamp: at(12) }),
-    ]
-    expect(dailyValue(baseItem, es, day, DEFAULT_SETTINGS)).toBe(9)
-    expect(dailyValue(baseItem, [], day, DEFAULT_SETTINGS)).toBeNull()
-  })
-
-  it('percent: time-weighted using the configured start hour', () => {
-    const item = { ...baseItem, type: 'percent' as const }
+  it('value: time-weighted using the configured start hour', () => {
     const es = [entry({ value: 50, timestamp: at(9) }), entry({ value: 100, timestamp: at(11) })]
-    expect(dailyValue(item, es, day, { ...DEFAULT_SETTINGS, dayStartHour: 8 })).toBeCloseTo(
+    expect(dailyValue(baseItem, es, day, { ...DEFAULT_SETTINGS, dayStartHour: 8 })).toBeCloseTo(
       250 / 3,
       6,
     )
+    expect(dailyValue(baseItem, [], day, DEFAULT_SETTINGS)).toBeNull()
+  })
+
+  it('value: a single entry is the day value', () => {
+    expect(dailyValue(baseItem, [entry({ value: 72.5 })], day, DEFAULT_SETTINGS)).toBe(72.5)
+  })
+})
+
+describe('formatItemValue', () => {
+  it('hugs % to the number and spaces other units', () => {
+    expect(formatItemValue({ ...baseItem, unit: '%' }, 40)).toBe('40%')
+    expect(formatItemValue({ ...baseItem, unit: 'kg' }, 70)).toBe('70 kg')
+    expect(formatItemValue(baseItem, 3)).toBe('3')
   })
 })
