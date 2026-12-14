@@ -1546,6 +1546,67 @@ input[type='range'] {
   text-align: center;
 }
 
+.corr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.corr-meta {
+  flex-wrap: wrap;
+}
+.corr-title {
+  font-size: 1.05rem;
+  line-height: 1.3;
+}
+.corr-arrow {
+  color: var(--accent);
+  font-weight: 700;
+}
+.corr-desc {
+  margin: 0;
+  line-height: 1.45;
+}
+.corr-meter {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.corr-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width var(--duration-normal) var(--ease-out);
+}
+.corr-meter-fill.pos {
+  background: var(--accent);
+}
+.corr-meter-fill.neg {
+  background: var(--health);
+}
+.corr-footer {
+  justify-content: space-between;
+}
+.corr-stats {
+  font-variant-numeric: tabular-nums;
+}
+
+.pill.causal {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.pill.pos {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+.pill.neg {
+  background: var(--health-soft);
+  border-color: color-mix(in srgb, var(--health) 32%, transparent);
+  color: var(--health);
+}
+
 /* ==========================================================================
    PWA Notices & Misc
    ========================================================================== */
