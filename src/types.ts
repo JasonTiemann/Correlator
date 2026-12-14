@@ -2,6 +2,8 @@ export type ItemType = 'boolean' | 'timestamp' | 'value'
 
 export type ItemSource = 'manual' | 'health'
 
+export type CorrelationRole = 'either' | 'cause' | 'effect'
+
 /**
  * A named group of options on an item (e.g. "Amount": A lot / A little). Each
  * entry records one option per category; the first option is the default when logging.
@@ -28,6 +30,8 @@ export interface Item {
   createdAt: string
   /** Optional sub-categories, each tracked as its own input but grouped under this item. */
   categories: ItemCategory[]
+  /** Whether this item can act as a cause, an effect, or either in correlations. */
+  role: CorrelationRole
 }
 
 export interface Entry {
@@ -62,6 +66,12 @@ export const DEFAULT_SETTINGS: Settings = {
   dayStartHour: 8,
   healthSyncDays: 30,
   disallowedCorrelations: [],
+}
+
+export const CORRELATION_ROLE_LABELS: Record<CorrelationRole, string> = {
+  either: 'Either',
+  cause: 'Cause only',
+  effect: 'Effect only',
 }
 
 export const ITEM_TYPE_LABELS: Record<ItemType, string> = {

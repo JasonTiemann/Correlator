@@ -13,6 +13,7 @@ const makeItem = (overrides: Partial<Item> & { id: string; name: string }): Item
   enabled: true,
   createdAt: '2026-01-01T00:00:00.000Z',
   categories: [],
+  role: 'either',
   ...overrides,
 })
 
@@ -236,5 +237,51 @@ describe('computeCorrelations', () => {
       ],
     }
     expect(computeCorrelations([a, b], entries, withDisallowed)).toEqual([])
+  })
+
+  it('does not correlate two causes or two effects, and respects role direction', () => {
+    const c1 = makeItem({ id: 'c1', name: 'Cause 1', role: 'cause' })
+    const c2 = makeItem({ id: 'c2', name: 'Cause 2', role: 'cause' })
+    const e1 = makeItem({ id: 'e1', name: 'Effect 1', role: 'effect' })
+    const e2 = makeItem({ id: 'e2', name: 'Effect 2', role: 'effect' })
+    const either = makeItem({ id: 'x1', name: 'Either 1', role: 'either' })
+
+    // Irregular pattern where e1 precedes c1 by 1 day, yet c1 is marked cause-only and e1 is effect-only.
+    const pattern = [0, 3, 1, 0, 2, 3, 0, 1, 2, 0, 3, 2, 0, 1, 3, 0]
+    const entries: Entry[] = []
+    for (let i = 0; i < pattern.length; i++) {
+      const date = addDays('2026-08-01', i)
+      const val = pattern[i]
+      entries.push(makeEntry('c1', date, val))
+      entries.push(makeEntry('c2', date, val * 2))
+      entries.push(makeEntry('e1', date, val * 3))
+      entries.push(makeEntry('e2', date, val * 4))
+      entries.push(makeEntry('x1', date, val * 5))
+    }
+
+    const results = computeCorrelations([c1, c2, e1, e2, either], entries, DEFAULT_SETTINGS)
+    const hasPair = (id1: string, id2: string) =>
+      results.some(
+        (c) =>
+          (c.cause.itemId === id1 && c.effect.itemId === id2) ||
+          (c.cause.itemId === id2 && c.effect.itemId === id1),
+      )
+
+    // 2 causes can't correlate; 2 effects can't correlate
+    expect(hasPair('c1', 'c2')).toBe(false)
+    expect(hasPair('e1', 'e2')).toBe(false)
+    // cause + effect, cause + either, effect + either CAN correlate
+    expect(hasPair('c1', 'e1')).toBe(true)
+    expect(hasPair('c1', 'x1')).toBe(true)
+    expect(hasPair('e1', 'x1')).toBe(true)
+
+    // Orientation respects role: c1 is never effect, e1 is never cause
+    const c1e1 = results.find(
+      (c) =>
+        (c.cause.itemId === 'c1' && c.effect.itemId === 'e1') ||
+        (c.cause.itemId === 'e1' && c.effect.itemId === 'c1'),
+    )
+    expect(c1e1?.cause.itemId).toBe('c1')
+    expect(c1e1?.effect.itemId).toBe('e1')
   })
 })

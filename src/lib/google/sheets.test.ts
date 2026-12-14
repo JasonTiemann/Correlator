@@ -20,6 +20,7 @@ const item: Item = {
   enabled: true,
   createdAt: '2026-03-10T10:00:00.000Z',
   categories: [],
+  role: 'either',
 }
 
 describe('item rows', () => {
@@ -74,6 +75,16 @@ describe('item rows', () => {
     const row = itemToRow(item)
     row[10] = '{not json'
     expect(rowToItem(row)?.categories).toEqual([])
+  })
+
+  it('round-trips correlation roles and defaults legacy rows to either', () => {
+    const causeItem: Item = { ...item, role: 'cause' }
+    const effectItem: Item = { ...item, role: 'effect' }
+    expect(rowToItem(itemToRow(causeItem))?.role).toBe('cause')
+    expect(rowToItem(itemToRow(effectItem))?.role).toBe('effect')
+
+    const legacy = itemToRow(causeItem).slice(0, 11)
+    expect(rowToItem(legacy)?.role).toBe('either')
   })
 })
 

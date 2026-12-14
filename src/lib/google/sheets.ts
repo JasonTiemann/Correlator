@@ -1,4 +1,12 @@
-import type { DisallowedCorrelation, Entry, Item, ItemSource, ItemType, Settings } from '../../types'
+import type {
+  CorrelationRole,
+  DisallowedCorrelation,
+  Entry,
+  Item,
+  ItemSource,
+  ItemType,
+  Settings,
+} from '../../types'
 import { DEFAULT_SETTINGS } from '../../types'
 import { parseCategories, parseChoices, serializeCategories } from '../categories'
 import { todayKey } from '../dates'
@@ -39,6 +47,7 @@ export const ITEM_HEADERS = [
   'enabled',
   'createdAt',
   'categories',
+  'role',
 ] as const
 export const SETTINGS_HEADERS = ['key', 'value'] as const
 
@@ -88,6 +97,7 @@ export function itemToRow(i: Item): Row {
     i.enabled,
     i.createdAt,
     serializeCategories(i.categories),
+    i.role,
   ]
 }
 
@@ -99,6 +109,8 @@ export function rowToItem(r: Row): Item | null {
   const legacyPercent = rawType === 'percent'
   const type = (legacyPercent ? 'value' : rawType) as ItemType
   if (!id || !ITEM_TYPES.includes(type)) return null
+  const rawRole = str(r[11])
+  const role: CorrelationRole = rawRole === 'cause' || rawRole === 'effect' ? rawRole : 'either'
   return {
     id,
     name: str(r[1]),
@@ -111,6 +123,7 @@ export function rowToItem(r: Row): Item | null {
     enabled: r[8] === undefined || r[8] === '' ? true : bool(r[8]),
     createdAt: str(r[9]),
     categories: parseCategories(r[10]),
+    role,
   }
 }
 

@@ -1,7 +1,7 @@
 import { dailyValue, groupEntriesByItemAndDate } from './aggregate'
 import { breakdownLabel, breakdownsOf, filterByBreakdown, type Breakdown } from './categories'
 import { addDays, dayRange } from './dates'
-import type { Entry, Item, ItemSource, Settings } from '../types'
+import type { CorrelationRole, Entry, Item, ItemSource, Settings } from '../types'
 
 export const MIN_CORRELATION_DAYS = 7
 export const MIN_ABS_R = 0.3
@@ -18,6 +18,7 @@ export interface Series {
   itemName: string
   source: ItemSource
   healthKey: string
+  role: CorrelationRole
   breakdown: Breakdown | null
   firstDate: string
   lastDate: string
@@ -199,6 +200,7 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
       itemName: item.name,
       source: item.source,
       healthKey: item.healthKey,
+      role: item.role,
       breakdown: null,
       firstDate,
       lastDate,
@@ -213,6 +215,7 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
         itemName: item.name,
         source: item.source,
         healthKey: item.healthKey,
+        role: item.role,
         breakdown: b,
         firstDate,
         lastDate,
@@ -342,12 +345,18 @@ export function computeCorrelations(
       const b = allSeries[j]
       // Do not correlate an item with its own breakdown or two breakdowns of the same item.
       if (a.itemId === b.itemId) continue
+      // Two causes or two effects cannot be correlated.
+      if (a.role === 'cause' && b.role === 'cause') continue
+      if (a.role === 'effect' && b.role === 'effect') continue
       if (isObviousPair(a, b)) continue
       if (disallowed.has(correlationPairKey(a.key, b.key))) continue
 
+      const canABeCause = a.role !== 'effect' && b.role !== 'cause'
+      const canBBeCause = b.role !== 'effect' && a.role !== 'cause'
+
       const sameDay = laggedStat(a, b, 0)
-      const aToB = pickBestForwardLag(a, b, MAX_LAG_DAYS)
-      const bToA = pickBestForwardLag(b, a, MAX_LAG_DAYS)
+      const aToB = canABeCause ? pickBestForwardLag(a, b, MAX_LAG_DAYS) : null
+      const bToA = canBBeCause ? pickBestForwardLag(b, a, MAX_LAG_DAYS) : null
 
       const viableSame = isViable(sameDay) ? sameDay : null
       if (!viableSame && !aToB && !bToA) continue
@@ -391,10 +400,13 @@ export function computeCorrelations(
           strength: strengthOf(bToA.stat.r),
         }
       } else if (viableSame) {
+        const flip = b.role === 'cause' || a.role === 'effect'
+        const first = flip ? b : a
+        const second = flip ? a : b
         chosen = {
-          id: `${a.key}<->${b.key}@0`,
-          cause: a,
-          effect: b,
+          id: `${first.key}<->${second.key}@0`,
+          cause: first,
+          effect: second,
           r: viableSame.r,
           pValue: viableSame.pValue,
           sampleSize: viableSame.n,

@@ -35,6 +35,7 @@ const eating: Item = {
   enabled: true,
   createdAt: '2026-03-10T00:00:00.000Z',
   categories,
+  role: 'either',
 }
 
 const day = '2026-03-10'

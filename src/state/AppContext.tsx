@@ -221,6 +221,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         enabled: true,
         createdAt: new Date().toISOString(),
         categories: input.categories,
+        role: input.role ?? 'either',
       }
       const history = input.type === 'timestamp' ? null : (input.history ?? null)
       itemsRef.current = [...itemsRef.current, item]
@@ -413,6 +414,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             enabled: true,
             createdAt: new Date().toISOString(),
             categories: [],
+            role: 'either',
           })
         }
       }

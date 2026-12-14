@@ -37,6 +37,7 @@ const base: Item = {
   enabled: true,
   createdAt: '2026-01-01T00:00:00.000Z',
   categories: [],
+  role: 'either',
 }
 const boolItem = base
 const timeItem: Item = { ...base, id: 'it2', name: 'Coffee', type: 'timestamp' }

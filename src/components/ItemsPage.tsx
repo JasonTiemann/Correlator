@@ -4,8 +4,10 @@ import { addDays, todayKey } from '../lib/dates'
 import { MAX_HISTORY_DAYS, type HistoryFill } from '../lib/google/dailySheet'
 import { useApp } from '../state/app'
 import {
+  CORRELATION_ROLE_LABELS,
   ITEM_TYPE_HELP,
   ITEM_TYPE_LABELS,
+  type CorrelationRole,
   type Item,
   type ItemCategory,
   type ItemType,
@@ -13,6 +15,33 @@ import {
 import { CategoriesEditor } from './CategoriesEditor'
 
 const TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
+const ROLES: CorrelationRole[] = ['either', 'cause', 'effect']
+
+function RolePicker({
+  value,
+  onChange,
+}: {
+  value: CorrelationRole
+  onChange: (r: CorrelationRole) => void
+}) {
+  return (
+    <div className="field">
+      <span>Correlation role</span>
+      <div className="segmented full" role="group" aria-label="Correlation role">
+        {ROLES.map((r) => (
+          <button
+            key={r}
+            type="button"
+            className={value === r ? 'active' : ''}
+            onClick={() => onChange(r)}
+          >
+            {CORRELATION_ROLE_LABELS[r]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 function parseBound(text: string): number | null | 'invalid' {
   if (text.trim() === '') return null
@@ -31,6 +60,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
   const [categories, setCategories] = useState<ItemCategory[]>([])
+  const [role, setRole] = useState<CorrelationRole>('either')
   const earliest = addDays(todayKey(), -MAX_HISTORY_DAYS)
   const [fillHistory, setFillHistory] = useState(false)
   const [historyFrom, setHistoryFrom] = useState(() => addDays(todayKey(), -7))
@@ -89,6 +119,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
       min: lo,
       max: hi,
       categories: cleaned.categories,
+      role,
       history,
     })
     close()
@@ -189,6 +220,8 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
 
         <CategoriesEditor value={categories} onChange={setCategories} />
 
+        <RolePicker value={role} onChange={setRole} />
+
         {type !== 'timestamp' && (
           <fieldset className="history-fill">
             <legend>Earlier days (optional)</legend>
@@ -257,6 +290,7 @@ function ItemRow({ item }: { item: Item }) {
   const [min, setMin] = useState(item.min?.toString() ?? '')
   const [max, setMax] = useState(item.max?.toString() ?? '')
   const [categories, setCategories] = useState<ItemCategory[]>(item.categories)
+  const [role, setRole] = useState<CorrelationRole>(item.role)
   const [error, setError] = useState<string | null>(null)
   const count = entries.reduce((n, e) => (e.itemId === item.id ? n + 1 : n), 0)
 
@@ -286,6 +320,7 @@ function ItemRow({ item }: { item: Item }) {
       min: lo,
       max: hi,
       categories: nextCategories,
+      role,
     })
     setEditing(false)
   }
@@ -342,6 +377,7 @@ function ItemRow({ item }: { item: Item }) {
               </p>
             </>
           )}
+          <RolePicker value={role} onChange={setRole} />
           {error && <p className="field-error">{error}</p>}
           <div className="row gap">
             <button className="btn primary" onClick={save}>
@@ -353,6 +389,7 @@ function ItemRow({ item }: { item: Item }) {
                 setEditing(false)
                 setError(null)
                 setCategories(item.categories)
+                setRole(item.role)
               }}
             >
               Cancel
@@ -367,6 +404,9 @@ function ItemRow({ item }: { item: Item }) {
               <div className="muted small-text">
                 <span className="badge">{ITEM_TYPE_LABELS[item.type]}</span>
                 {item.source === 'health' && <span className="badge health">Google Health</span>}
+                {item.role !== 'either' && (
+                  <span className="badge">{CORRELATION_ROLE_LABELS[item.role]}</span>
+                )}
                 {item.unit && <span> · {item.unit}</span>}
                 {(item.min !== null || item.max !== null) && (
                   <span>

@@ -108,6 +108,7 @@ const baseItem: Item = {
   enabled: true,
   createdAt: at(0),
   categories: [],
+  role: 'either',
 }
 
 const entry = (over: Partial<Entry>): Entry => ({
