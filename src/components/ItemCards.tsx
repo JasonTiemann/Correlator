@@ -230,6 +230,7 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
     <CardShell item={item} summary={latest === null ? 'No value' : formatItemValue(item, latest)}>
       <form
         className="row gap"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault()
           save()
