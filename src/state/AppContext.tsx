@@ -3,6 +3,7 @@ import { groupEntriesByItemAndDate } from '../lib/aggregate'
 import { newId, todayKey } from '../lib/dates'
 import { auth, AuthRequiredError, HEALTH_SCOPE_URLS, redirectAuthError } from '../lib/google/auth'
 import { changedEntries, getHealthIdentity, syncHealthItems } from '../lib/google/health'
+import { historyEntries, normalizeDays } from '../lib/google/dailySheet'
 import { apiFetch } from '../lib/google/http'
 import { SheetsStore } from '../lib/google/sheets'
 import { HEALTH_METRICS_BY_KEY } from '../lib/healthCatalog'
@@ -26,6 +27,8 @@ function mergeEntries(prev: Entry[], incoming: Entry[]): Entry[] {
   for (const e of incoming) if (!known.has(e.id)) merged.push(e)
   return merged
 }
+
+const dayPair = (e: Entry): [string, string] => [e.itemId, e.date]
 
 function entryTimestampFor(date: string): string {
   // Entries for today use "now"; for other days we use noon so ordering is sensible.
@@ -219,8 +222,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         createdAt: new Date().toISOString(),
         categories: input.categories,
       }
-      setItems((prev) => [...prev, item])
-      await persist((s) => s.addItem(item))
+      const history = input.type === 'timestamp' ? null : (input.history ?? null)
+      itemsRef.current = [...itemsRef.current, item]
+      setItems(itemsRef.current)
+      if (history) {
+        const filled = historyEntries(item, history, todayKey())
+        if (filled.length > 0) setEntries((prev) => [...prev, ...filled])
+      }
+      await persist((s) => s.addItem(item, history))
     },
     [persist],
   )
@@ -244,31 +253,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // ---- Entries ---------------------------------------------------------------
 
+  /**
+   * Applies an entry change. The sheet keeps one row per day, so the touched days
+   * are replaced by their sheet form (what a reload would give) and saved as cells.
+   */
+  const commitEntries = useCallback(
+    async (next: Entry[], touched: [string, string][]) => {
+      const { entries: settled, days } = normalizeDays(
+        itemsRef.current,
+        next,
+        touched,
+        settingsRef.current,
+      )
+      entriesRef.current = settled
+      setEntries(settled)
+      await persist((s) => s.saveDays(days, settingsRef.current))
+    },
+    [persist],
+  )
+
   const addEntry = useCallback(
     async (input: NewEntryInput) => {
       const entry: Entry = { id: newId(), ...input, choices: input.choices ?? {} }
-      setEntries((prev) => [...prev, entry])
-      await persist((s) => s.addEntries([entry]))
+      await commitEntries([...entriesRef.current, entry], [dayPair(entry)])
     },
-    [persist],
+    [commitEntries],
   )
 
   const updateEntry = useCallback(
     async (entry: Entry) => {
-      setEntries((prev) => prev.map((e) => (e.id === entry.id ? entry : e)))
-      await persist((s) => s.updateEntry(entry))
+      const old = entriesRef.current.find((e) => e.id === entry.id)
+      await commitEntries(
+        entriesRef.current.map((e) => (e.id === entry.id ? entry : e)),
+        old ? [dayPair(old), dayPair(entry)] : [dayPair(entry)],
+      )
     },
-    [persist],
+    [commitEntries],
   )
 
   const deleteEntries = useCallback(
     async (ids: string[]) => {
-      if (ids.length === 0) return
       const drop = new Set(ids)
-      setEntries((prev) => prev.filter((e) => !drop.has(e.id)))
-      await persist((s) => s.deleteEntries(ids))
+      const gone = entriesRef.current.filter((e) => drop.has(e.id))
+      if (gone.length === 0) return
+      await commitEntries(
+        entriesRef.current.filter((e) => !drop.has(e.id)),
+        gone.map(dayPair),
+      )
     },
-    [persist],
+    [commitEntries],
   )
 
   const toggleBoolean = useCallback(
@@ -304,8 +337,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const result = await syncHealthItems(source, settingsRef.current.healthSyncDays)
       const changed = changedEntries(entriesRef.current, result.entries)
       if (changed.length > 0) {
-        setEntries((prev) => mergeEntries(prev, changed))
-        await persist((s) => s.upsertEntries(changed))
+        await commitEntries(mergeEntries(entriesRef.current, changed), changed.map(dayPair))
       }
       setHealth((h) => ({ ...h, syncing: false, lastSync: new Date(), errors: result.errors }))
     } catch (err) {
@@ -317,7 +349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }))
     }
     },
-    [persist],
+    [commitEntries],
   )
 
   const syncHealth = useCallback(() => runHealthSync(itemsRef.current), [runHealthSync])

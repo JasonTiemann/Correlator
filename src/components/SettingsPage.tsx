@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react'
 import { promptInstall, usePwa } from '../lib/pwa'
+import type { SettingsSection } from '../nav'
 import { useApp } from '../state/app'
+import { HealthPage } from './HealthPage'
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 const SYNC_DAYS = [7, 14, 30, 60, 90, 180, 365]
@@ -10,9 +13,8 @@ function formatHour(h: number): string {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function InstallCard() {
-  const { canInstall, installed, needsIosInstructions } = usePwa()
-  if (installed || (!canInstall && !needsIosInstructions)) return null
+function InstallSection() {
+  const { canInstall } = usePwa()
   return (
     <section className="card stack-sm">
       <h2>Install Correlator</h2>
@@ -38,65 +40,85 @@ function InstallCard() {
   )
 }
 
-export function SettingsPage() {
-  const { user, sheetUrl, settings, saveSettings, signOut, reload } = useApp()
+function AccountSection() {
+  const { user, signOut } = useApp()
   return (
-    <div className="stack">
-      <InstallCard />
-
-      <section className="card stack-sm">
-        <h2>Account</h2>
-        <div className="row gap center-v">
-          {user?.picture && <img className="avatar" src={user.picture} alt="" referrerPolicy="no-referrer" />}
-          <div className="grow">
-            <strong>{user?.name}</strong>
-            <div className="muted small-text">{user?.email}</div>
-          </div>
-          <button className="btn" onClick={signOut}>
-            Sign out
-          </button>
+    <section className="card stack-sm">
+      <h2>Account</h2>
+      <div className="row gap center-v">
+        {user?.picture && (
+          <img className="avatar" src={user.picture} alt="" referrerPolicy="no-referrer" />
+        )}
+        <div className="grow">
+          <strong>{user?.name}</strong>
+          <div className="muted small-text">{user?.email}</div>
         </div>
-      </section>
+        <button className="btn" onClick={signOut}>
+          Sign out
+        </button>
+      </div>
+    </section>
+  )
+}
 
-      <section className="card stack-sm">
-        <h2>Your data</h2>
-        <p className="muted">
-          Everything you track is stored in a Google Sheet in your own Drive. Correlator keeps no
-          copy on any server, and only reads data into this page while it is open.
-        </p>
-        <div className="row gap">
-          {sheetUrl && (
-            <a className="btn" href={sheetUrl} target="_blank" rel="noreferrer">
-              Open spreadsheet
-            </a>
-          )}
-          <button className="btn" onClick={() => void reload()}>
-            Refresh from sheet
-          </button>
-        </div>
-      </section>
+function DataSection() {
+  const { sheetUrl, reload } = useApp()
+  return (
+    <section className="card stack-sm">
+      <h2>Your data</h2>
+      <p className="muted">
+        Everything you track is stored in a Google Sheet in your own Drive. Correlator keeps no
+        copy on any server, and only reads data into this page while it is open.
+      </p>
+      <div className="row gap">
+        {sheetUrl && (
+          <a className="btn" href={sheetUrl} target="_blank" rel="noreferrer">
+            Open spreadsheet
+          </a>
+        )}
+        <button className="btn" onClick={() => void reload()}>
+          Refresh from sheet
+        </button>
+      </div>
+    </section>
+  )
+}
 
+function TrackingSection() {
+  const { settings, saveSettings } = useApp()
+  return (
+    <section className="card stack-sm">
+      <h2>Tracking</h2>
+      <label className="field">
+        <span>Day starts at (used to time-weight Value items)</span>
+        <select
+          value={settings.dayStartHour}
+          onChange={(e) => void saveSettings({ ...settings, dayStartHour: Number(e.target.value) })}
+        >
+          {HOURS.map((h) => (
+            <option key={h} value={h}>
+              {formatHour(h)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted small-text">
+        A value entry counts for the hours since your previous entry that day. The first entry
+        counts for the hours since this time.
+      </p>
+    </section>
+  )
+}
+
+function HealthSection() {
+  const { settings, saveSettings } = useApp()
+  return (
+    <>
+      <HealthPage />
       <section className="card stack-sm">
-        <h2>Tracking</h2>
+        <h3>Sync window</h3>
         <label className="field">
-          <span>Day starts at (used to time-weight Value items)</span>
-          <select
-            value={settings.dayStartHour}
-            onChange={(e) => void saveSettings({ ...settings, dayStartHour: Number(e.target.value) })}
-          >
-            {HOURS.map((h) => (
-              <option key={h} value={h}>
-                {formatHour(h)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="muted small-text">
-          A value entry counts for the hours since your previous entry that day. The first entry
-          counts for the hours since this time.
-        </p>
-        <label className="field">
-          <span>Google Health: days to sync</span>
+          <span>Days to sync from Google Health</span>
           <select
             value={settings.healthSyncDays}
             onChange={(e) =>
@@ -113,7 +135,106 @@ export function SettingsPage() {
           </select>
         </label>
       </section>
+    </>
+  )
+}
 
+interface Group {
+  id: SettingsSection
+  title: string
+  description: string
+  render: () => ReactNode
+}
+
+const GROUPS: Group[] = [
+  {
+    id: 'account',
+    title: 'Account',
+    description: 'Signed-in Google account and sign out',
+    render: () => <AccountSection />,
+  },
+  {
+    id: 'tracking',
+    title: 'Tracking',
+    description: 'When your day starts',
+    render: () => <TrackingSection />,
+  },
+  {
+    id: 'health',
+    title: 'Google Health',
+    description: 'Connection, metrics and sync',
+    render: () => <HealthSection />,
+  },
+  {
+    id: 'data',
+    title: 'Your data',
+    description: 'Your spreadsheet and refreshing it',
+    render: () => <DataSection />,
+  },
+  {
+    id: 'install',
+    title: 'Install app',
+    description: 'Add Correlator to your home screen',
+    render: () => <InstallSection />,
+  },
+]
+
+export function SettingsPage({
+  section,
+  onSection,
+}: {
+  section: SettingsSection | null
+  onSection: (s: SettingsSection | null) => void
+}) {
+  const { canInstall, installed, needsIosInstructions } = usePwa()
+  const installable = !installed && (canInstall || needsIosInstructions)
+  const groups = GROUPS.filter((g) => g.id !== 'install' || installable)
+  const open = groups.find((g) => g.id === section)
+
+  if (open) {
+    return (
+      <div className="stack">
+        <div className="row gap center-v">
+          <button
+            className="btn small ghost"
+            onClick={() => {
+              onSection(null)
+              window.scrollTo(0, 0)
+            }}
+          >
+            ‹ Settings
+          </button>
+          <h2 className="grow">{open.title}</h2>
+        </div>
+        {open.render()}
+      </div>
+    )
+  }
+
+  return (
+    <div className="stack">
+      <h2 className="section-title">Settings</h2>
+      <ul className="menu-list card">
+        {groups.map((g) => (
+          <li key={g.id}>
+            <button
+              className="menu-item"
+              onClick={() => {
+                onSection(g.id)
+                window.scrollTo(0, 0)
+              }}
+            >
+              <span className="grow">
+                <strong>{g.title}</strong>
+                <span className="muted small-text">{g.description}</span>
+              </span>
+              <span className="menu-chevron" aria-hidden>
+                ›
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

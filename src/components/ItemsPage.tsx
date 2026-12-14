@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { cleanCategories } from '../lib/categories'
+import { addDays, todayKey } from '../lib/dates'
+import { MAX_HISTORY_DAYS, type HistoryFill } from '../lib/google/dailySheet'
 import { useApp } from '../state/app'
 import {
   ITEM_TYPE_HELP,
@@ -29,6 +31,10 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
   const [categories, setCategories] = useState<ItemCategory[]>([])
+  const earliest = addDays(todayKey(), -MAX_HISTORY_DAYS)
+  const [fillHistory, setFillHistory] = useState(false)
+  const [historyFrom, setHistoryFrom] = useState(() => addDays(todayKey(), -7))
+  const [historyValue, setHistoryValue] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -56,6 +62,25 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
     }
     const cleaned = cleanCategories(categories)
     if ('error' in cleaned) return setError(cleaned.error)
+
+    let history: HistoryFill | null = null
+    if (fillHistory && type !== 'timestamp') {
+      const yesterday = addDays(todayKey(), -1)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(historyFrom)) return setError('Pick the first day to fill in.')
+      if (historyFrom > yesterday) return setError('The first day to fill in must be before today.')
+      if (historyFrom < earliest) {
+        return setError(`History can go back at most ${MAX_HISTORY_DAYS} days.`)
+      }
+      let fill = 0
+      if (type === 'value') {
+        const n = parseBound(historyValue)
+        if (n === null || n === 'invalid') return setError('Enter the number to fill earlier days with.')
+        if (lo !== null && n < lo) return setError(`The fill value must be at least ${lo}.`)
+        if (hi !== null && n > hi) return setError(`The fill value must be at most ${hi}.`)
+        fill = n
+      }
+      history = { from: historyFrom, value: fill }
+    }
     setError(null)
     void addItem({
       name: trimmed,
@@ -64,6 +89,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
       min: lo,
       max: hi,
       categories: cleaned.categories,
+      history,
     })
     close()
   }
@@ -162,6 +188,52 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
         )}
 
         <CategoriesEditor value={categories} onChange={setCategories} />
+
+        {type !== 'timestamp' && (
+          <fieldset className="history-fill">
+            <legend>Earlier days (optional)</legend>
+            <p className="muted small-text">
+              Your sheet gets a new column for this item. Earlier days stay blank unless you fill
+              them in here.
+            </p>
+            <label className="row gap">
+              <input
+                type="checkbox"
+                checked={fillHistory}
+                onChange={(e) => setFillHistory(e.target.checked)}
+              />
+              <span>Fill in earlier days</span>
+            </label>
+            {fillHistory && (
+              <div className="row gap wrap">
+                <label className="field grow">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    value={historyFrom}
+                    min={earliest}
+                    max={addDays(todayKey(), -1)}
+                    onChange={(e) => setHistoryFrom(e.target.value)}
+                  />
+                </label>
+                {type === 'value' ? (
+                  <label className="field grow">
+                    <span>Value for those days{unit ? ` (${unit})` : ''}</span>
+                    <input
+                      type="number"
+                      step="any"
+                      inputMode="decimal"
+                      value={historyValue}
+                      onChange={(e) => setHistoryValue(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <p className="muted small-text grow">Those days are recorded as “No”.</p>
+                )}
+              </div>
+            )}
+          </fieldset>
+        )}
 
         {error && <p className="field-error">{error}</p>}
         <div className="row gap">

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, type Entry, type Item } from '../../types'
+import { DEFAULT_SETTINGS, type Item } from '../../types'
 import {
-  entryToRow,
   itemToRow,
   rowToEntry,
   rowToItem,
@@ -78,39 +77,25 @@ describe('item rows', () => {
   })
 })
 
-describe('entry rows', () => {
-  const entry: Entry = {
-    id: 'e1',
-    itemId: 'abc',
-    timestamp: '2026-03-10T14:30:00.000Z',
-    date: '2026-03-10',
-    value: 72.5,
-    choices: {},
-  }
-
-  it('round-trips numeric values', () => {
-    expect(rowToEntry(entryToRow(entry))).toEqual(entry)
+describe('legacy entry rows', () => {
+  it('reads numeric values, including zero', () => {
+    expect(rowToEntry(['e', 'i', 't', '2026-01-01', 72.5])?.value).toBe(72.5)
+    expect(rowToEntry(['e', 'i', 't', '2026-01-01', 0])?.value).toBe(0)
   })
 
-  it('keeps null values (timestamp items) as null', () => {
-    const e = { ...entry, value: null }
-    expect(rowToEntry(entryToRow(e))).toEqual(e)
-  })
-
-  it('treats zero as a value, not as empty', () => {
-    expect(rowToEntry(entryToRow({ ...entry, value: 0 }))?.value).toBe(0)
+  it('keeps empty values (timestamp items) as null', () => {
+    expect(rowToEntry(['e', 'i', 't', '2026-01-01', ''])?.value).toBeNull()
   })
 
   it('reads numeric strings', () => {
     expect(rowToEntry(['e', 'i', 't', '2026-01-01', '12.5'])?.value).toBe(12.5)
   })
 
-  it('round-trips choices', () => {
-    const e = { ...entry, value: null, choices: { Amount: 'A lot', 'Healthy?': 'No' } }
-    expect(rowToEntry(entryToRow(e))).toEqual(e)
-  })
-
-  it('reads rows written before choices existed', () => {
+  it('reads choices, and rows written before choices existed', () => {
+    const choices = JSON.stringify({ Amount: 'A lot' })
+    expect(rowToEntry(['e', 'i', 't', '2026-01-01', 1, choices])?.choices).toEqual({
+      Amount: 'A lot',
+    })
     expect(rowToEntry(['e', 'i', 't', '2026-01-01', 1])?.choices).toEqual({})
   })
 

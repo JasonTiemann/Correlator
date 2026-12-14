@@ -56,23 +56,15 @@ function EntryList({
   )
 }
 
-function CardShell({
-  item,
-  summary,
-  children,
-}: {
-  item: Item
-  summary: string
-  children: ReactNode
-}) {
+/** Body of the tracking modal; the modal itself supplies the item name as its title. */
+function CardShell({ summary, children }: { summary: string; children: ReactNode }) {
   return (
-    <section className="card item-card">
-      <div className="item-head">
-        <h3>{item.name}</h3>
-        <span className="item-summary">{summary}</span>
-      </div>
+    <div className="item-card">
+      <p className="item-summary" aria-live="polite">
+        {summary}
+      </p>
       {children}
-    </section>
+    </div>
   )
 }
 
@@ -82,7 +74,7 @@ export function BooleanCard({ item, date, entries, settings }: CardProps) {
   const { choices, pick, reset } = useChoices(item)
   const recorded = done ? formatChoices(item, entries[0]?.choices ?? {}) : ''
   return (
-    <CardShell item={item} summary={done ? (recorded ? `Done · ${recorded}` : 'Done') : 'Not yet'}>
+    <CardShell summary={done ? (recorded ? `Done · ${recorded}` : 'Done') : 'Not yet'}>
       {/* Choices are fixed once logged; untick to log again with different ones. */}
       {!done && <ChoicePicker item={item} choices={choices} onPick={pick} />}
       <button
@@ -111,7 +103,7 @@ export function TimestampCard({ item, date, entries, settings }: CardProps) {
   }
 
   return (
-    <CardShell item={item} summary={count === 1 ? '1 time' : `${count} times`}>
+    <CardShell summary={count === 1 ? '1 time' : `${count} times`}>
       <ChoicePicker item={item} choices={choices} onPick={pick} />
       <div className="row gap">
         {date === todayKey() && (
@@ -200,10 +192,7 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
   }
 
   return (
-    <CardShell
-      item={item}
-      summary={latest === null ? 'No value' : `Day: ${formatItemValue(item, latest)}`}
-    >
+    <CardShell summary={latest === null ? 'No value' : `Day: ${formatItemValue(item, latest)}`}>
       <ChoicePicker item={item} choices={choices} onPick={pick} />
       {slider && (
         <div className="slider-row">

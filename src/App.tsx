@@ -1,22 +1,14 @@
 import { useState } from 'react'
-import { HealthPage } from './components/HealthPage'
+import { BottomNav } from './components/BottomNav'
+import { CorrelationPage } from './components/CorrelationPage'
 import { HistoryPage } from './components/HistoryPage'
 import { ItemsPage } from './components/ItemsPage'
 import { PwaNotices } from './components/PwaNotices'
 import { SettingsPage } from './components/SettingsPage'
 import { SignInScreen } from './components/SignInScreen'
-import { TrackPage } from './components/TrackPage'
+import { TrackSheet } from './components/TrackSheet'
+import type { Navigate, PageId, SettingsSection } from './nav'
 import { useApp } from './state/app'
-
-export type PageId = 'track' | 'history' | 'items' | 'health' | 'settings'
-
-const PAGES: { id: PageId; label: string }[] = [
-  { id: 'track', label: 'Track' },
-  { id: 'history', label: 'History' },
-  { id: 'items', label: 'Items' },
-  { id: 'health', label: 'Health' },
-  { id: 'settings', label: 'Settings' },
-]
 
 function SaveStatus() {
   const { pendingWrites } = useApp()
@@ -50,17 +42,21 @@ function Banners() {
 }
 
 export default function App() {
+  const { phase } = useApp()
   return (
     <>
       <Screens />
-      <PwaNotices />
+      <PwaNotices aboveNav={phase === 'ready'} />
     </>
   )
 }
 
 function Screens() {
   const { phase, loadingMessage } = useApp()
-  const [page, setPage] = useState<PageId>('track')
+  const [page, setPage] = useState<PageId>('correlation')
+  // Which Settings group is open; null shows the group list.
+  const [section, setSection] = useState<SettingsSection | null>(null)
+  const [tracking, setTracking] = useState(false)
 
   if (phase === 'signed-out') return <SignInScreen />
 
@@ -73,6 +69,12 @@ function Screens() {
     )
   }
 
+  const navigate: Navigate = (next, nextSection) => {
+    setPage(next)
+    setSection(next === 'settings' ? (nextSection ?? null) : null)
+    window.scrollTo(0, 0)
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -80,27 +82,21 @@ function Screens() {
           <h1 className="brand">Correlator</h1>
           <SaveStatus />
         </div>
-        <nav className="tabs" aria-label="Main">
-          {PAGES.map((p) => (
-            <button
-              key={p.id}
-              className={`tab ${page === p.id ? 'active' : ''}`}
-              aria-current={page === p.id ? 'page' : undefined}
-              onClick={() => setPage(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </nav>
       </header>
       <main className="content">
         <Banners />
-        {page === 'track' && <TrackPage onNavigate={setPage} />}
-        {page === 'history' && <HistoryPage onNavigate={setPage} />}
+        {page === 'correlation' && <CorrelationPage onNavigate={navigate} />}
+        {page === 'history' && <HistoryPage />}
         {page === 'items' && <ItemsPage />}
-        {page === 'health' && <HealthPage />}
-        {page === 'settings' && <SettingsPage />}
+        {page === 'settings' && <SettingsPage section={section} onSection={setSection} />}
       </main>
+      <BottomNav
+        page={page}
+        // Tapping the current tab pops back to its root (e.g. out of a Settings group).
+        onSelect={(next) => navigate(next)}
+        onTrack={() => setTracking(true)}
+      />
+      {tracking && <TrackSheet onClose={() => setTracking(false)} onNavigate={navigate} />}
     </div>
   )
 }

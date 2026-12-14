@@ -25,9 +25,12 @@ Before calling work done: `npm run lint`, `npm test` and `npm run build` should 
 
 ```
 src/
-  App.tsx, main.tsx        Shell + tab navigation (Track, History, Items, Health, Settings)
+  App.tsx, main.tsx        Shell + bottom tab bar (Correlation, History, [+ Track sheet], Items, Settings)
+  nav.ts                   PageId / SettingsSection / Navigate types (deep-link into a Settings group)
   types.ts                 Item / Entry / Settings types, defaults, labels (single source of truth)
-  components/              One file per page, plus ItemCards, SignInScreen, PwaNotices
+  components/              One file per page, plus BottomNav, TrackSheet (the "+" logging dialog; there is
+                           no Track page), ItemCards, SignInScreen, PwaNotices. HealthPage lives inside
+                           Settings > Google Health. CorrelationPage is a placeholder skeleton.
   state/app.ts             AppContext type, useApp(), errorMessage() (turns API errors into human text)
   state/AppContext.tsx     AppProvider: all state + optimistic updates + Sheets persistence + Health sync
   lib/aggregate.ts         Pure: how entries roll up into one number per item per day
@@ -36,7 +39,8 @@ src/
   lib/pwa.ts               Install / update / online state for the PWA
   lib/google/auth.ts       Google sign-in (GIS browser-only OR server-backed), token handling
   lib/google/http.ts       apiFetch: bearer auth, 401 refresh, 429/5xx backoff, ApiError
-  lib/google/sheets.ts     SheetsStore: Drive lookup/creation, row mapping, serialized writes
+  lib/google/sheets.ts     SheetsStore: Drive lookup/creation, Items/Settings rows, serialized writes, legacy migration
+  lib/google/dailySheet.ts Pure: the one-row-per-day `Daily` tab (column keys, entry<->cell mapping, write planning)
   lib/google/health.ts     Google Health API fetch + sync (daily rollups, sleep)
 server/
   index.mjs                Static file server + `/api/auth/*` (OAuth code flow)
@@ -52,13 +56,16 @@ scripts/generate-icons.mjs Builds PNG icons from the same artwork as favicon.svg
 - **Sub-categories**: an item may have `categories` (`{ name, options[] }`, e.g. Amount: A little / A lot). Each entry stores `choices` (category name -> option); the Track cards show them as one input, defaulting to each category's first option. The item as a whole stays the unit for general correlation, and `lib/categories.ts` (`breakdownsOf` + `filterByBreakdown`, fed into `dailyValue`) yields one per-day series per option. Choices are stored by label, so renaming an option does not rewrite past entries. Health items have none.
 - `aggregate.ts` defines the per-day number: boolean -> 1/0, timestamp -> count, value -> time-weighted average from `dayStartHour` (default 8; a single entry is just its value, which is how once-per-day Health values pass through).
 - **Date keys are local calendar days**, not UTC. Use `src/lib/dates.ts`; do not derive day keys with `toISOString().slice(0, 10)` except where a UTC offset has been applied deliberately (see `sleepEndDate`).
-- Google Sheet tabs: `Items`, `Entries`, `Settings`. Column order is defined by `ITEM_HEADERS` / `ENTRY_HEADERS` / `SETTINGS_HEADERS` in `sheets.ts`. **Changing columns is a data migration for real users' spreadsheets.** Only append new columns at the end, make `rowTo*` tolerant of old rows, and update `sheets.test.ts`. `Items.categories` and `Entries.choices` are JSON text cells (empty = none); `SheetsStore.attach` rewrites the Items/Entries header rows so spreadsheets created before a column existed get its header. Settings are written to the fixed range `Settings!A2:B3`, so adding a setting means updating that range too.
+- Google Sheet tabs: `Items`, `Daily`, `Settings`. `Items` and `Settings` column order is defined by `ITEM_HEADERS` / `SETTINGS_HEADERS` in `sheets.ts`. **Changing columns is a data migration for real users' spreadsheets.** Only append new columns at the end, make `rowTo*` tolerant of old rows, and update `sheets.test.ts`. `Items.categories` is a JSON text cell (empty = none); `SheetsStore.attach` rewrites the Items header row so spreadsheets created before a column existed get its header. Settings are written to the fixed range `Settings!A2:B3`, so adding a setting means updating that range too.
+- **The `Daily` tab (all entries live here; layout in `lib/google/dailySheet.ts`)**: one row per calendar day (column A, `YYYY-MM-DD`), one column per item. Row 1 is a readable header, **row 2 is hidden and holds the machine key of each column** (`<itemId>`, `<itemId>@last`, `<itemId>#[["Amount","A lot"],...]`), and days start at row 3. Columns are found by key, never by position, so reordering or inserting columns is safe; deleting an item deletes its columns. Items with sub-categories get a general column (all entries) plus one column per **full combination** of options (capped by `MAX_PERMUTATIONS`). Cell contents: yes/no -> `1`; timestamp -> comma-separated local `HH:mm` times; value -> the day's time-weighted number (Health: the daily value). Every manual value column also has a `@last` column with the ISO instant of its latest reading, which is what lets the next reading be folded into the stored average (old average weighted by time up to that instant, new reading by the time since) without keeping every reading. New items/options append columns on the right and earlier days stay blank unless the creation modal's "Earlier days" fill is used (general column only; value for value items, `0` for yes/no).
+- **Only the day's aggregate is stored**, so entries are lossy by design: a value item keeps one synthetic entry per column and day (timestamped at its last reading), timestamps lose seconds, and yes/no entries are stamped at noon. `normalizeDay` produces exactly that form; `AppContext.commitEntries` applies it to every touched day *before* saving, so memory always equals what a reload would give. Do not write cells from un-normalised entries. Known approximation: for a value item with sub-categories, the general column is recomputed from the per-combination readings, and a day mixing no-choice and choice entries keeps only the latter.
+- Spreadsheets from before `Daily` have an `Entries` tab (one row per entry). `SheetsStore.attach` migrates it into `Daily` once (only if `Daily` has no days) and renames it `Entries (old)`; `rowToEntry` exists only for that. New spreadsheets never create `Entries`.
 
 ### State and persistence pattern
 
-`AppProvider` updates React state **optimistically**, then calls `persist(job)` to write to Sheets in the background. On failure it shows an error and reloads the sheet as the source of truth. `SheetsStore` serializes all writes through a queue (rapid taps must not interleave row lookups and edits). Keep new mutations following this pattern, and use batch operations (`updateItems`, `upsertEntries`, ...) when touching many rows to avoid Sheets rate limits.
+`AppProvider` updates React state **optimistically**, then calls `persist(job)` to write to Sheets in the background. On failure it shows an error and reloads the sheet as the source of truth. `SheetsStore` serializes all writes through a queue (rapid taps must not interleave row lookups and edits). Keep new mutations following this pattern, and use batch operations (`updateItems`, `saveDays`, ...) when touching many rows to avoid Sheets rate limits. Entry changes never write rows directly: they go through `commitEntries` -> `SheetsStore.saveDays`, which re-reads the tab's key row and day column on every write, appends any missing columns/days and sorts when a day lands out of order.
 
-Health entries use deterministic ids (`h-<itemId>-<date>`) so re-syncing upserts rather than duplicating; only changed values are written.
+Health entries use deterministic ids (`h-<itemId>-<date>`), which `entriesFromDay` reproduces on load, so re-syncing compares and overwrites rather than duplicating; only changed values are written.
 
 ### Authentication (important and subtle)
 
@@ -114,7 +121,7 @@ These are inferred from the existing code; match them.
 ## Testing guidance
 
 - Add or update tests for any change to aggregation, row mapping, Health parsing/date handling or session sealing. Run `npm test`.
-- Existing tests cover `src/lib/aggregate.test.ts`, `src/lib/google/sheets.test.ts`, `src/lib/google/health.test.ts` and `server/session.test.mjs`. UI components currently have no automated tests, so verify UI changes by running the app.
+- Existing tests cover `src/lib/aggregate.test.ts`, `src/lib/google/sheets.test.ts`, `src/lib/google/dailySheet.test.ts`, `src/lib/google/health.test.ts` and `server/session.test.mjs`. UI components currently have no automated tests, so verify UI changes by running the app.
 - Real Google sign-in cannot be exercised by automated tests; call out in your summary anything you could not verify end to end.
 
 ## Git and housekeeping

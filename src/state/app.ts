@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { HistoryFill } from '../lib/google/dailySheet'
 import type { HealthScopeGroup } from '../lib/google/auth'
 import { ApiError } from '../lib/google/http'
 import type { Entry, Item, ItemCategory, ItemType, Settings } from '../types'
@@ -18,6 +19,8 @@ export interface NewItemInput {
   min: number | null
   max: number | null
   categories: ItemCategory[]
+  /** Fills the days before today with this value; without it they stay blank in the sheet. */
+  history?: HistoryFill | null
 }
 
 export interface NewEntryInput {

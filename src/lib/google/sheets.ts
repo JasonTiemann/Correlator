@@ -1,11 +1,25 @@
 import type { Entry, Item, ItemSource, ItemType, Settings } from '../../types'
 import { DEFAULT_SETTINGS } from '../../types'
+import { parseCategories, parseChoices, serializeCategories } from '../categories'
+import { todayKey } from '../dates'
 import {
-  parseCategories,
-  parseChoices,
-  serializeCategories,
-  serializeChoices,
-} from '../categories'
+  DAILY_TAB,
+  colLetter,
+  dailyColumns,
+  dayWritesToCells,
+  daysFromEntries,
+  entriesFromSheet,
+  historyCells,
+  itemColumns,
+  parseColumnKey,
+  parseDateCell,
+  planDailyWrite,
+  type Cell,
+  type CellWrite,
+  type DailyColumn,
+  type DayWrite,
+  type HistoryFill,
+} from './dailySheet'
 import { apiFetch } from './http'
 
 export const SPREADSHEET_TITLE = 'Correlator Data'
@@ -26,20 +40,23 @@ export const ITEM_HEADERS = [
   'createdAt',
   'categories',
 ] as const
-export const ENTRY_HEADERS = ['id', 'itemId', 'timestamp', 'date', 'value', 'choices'] as const
 export const SETTINGS_HEADERS = ['key', 'value'] as const
 
-type Cell = string | number | boolean | null | undefined
+/** The pre-`Daily` layout: one row per entry. Only read, once, to migrate it. */
+const LEGACY_ENTRIES_TAB = 'Entries'
+const LEGACY_ENTRIES_RETIRED = 'Entries (old)'
+const LEGACY_ENTRY_COLUMNS = 6
+
 type Row = Cell[]
 
-const TABS = {
-  Items: ITEM_HEADERS,
-  Entries: ENTRY_HEADERS,
-  Settings: SETTINGS_HEADERS,
-} as const
-type TabName = keyof typeof TABS
+const TAB_NAMES = ['Items', 'Daily', 'Settings'] as const
+type TabName = (typeof TAB_NAMES)[number]
 
-const lastColumn = (tab: TabName) => String.fromCharCode(64 + TABS[tab].length)
+const FIXED_HEADERS = { Items: ITEM_HEADERS, Settings: SETTINGS_HEADERS } as const
+
+const lastColumn = (tab: keyof typeof FIXED_HEADERS) => colLetter(FIXED_HEADERS[tab].length - 1)
+
+const ITEMS_RANGE = `Items!A:${lastColumn('Items')}`
 
 // ---- Row <-> object mapping (pure, unit tested) ---------------------------
 
@@ -97,10 +114,7 @@ export function rowToItem(r: Row): Item | null {
   }
 }
 
-export function entryToRow(e: Entry): Row {
-  return [e.id, e.itemId, e.timestamp, e.date, e.value ?? '', serializeChoices(e.choices)]
-}
-
+/** Reads a row of the legacy `Entries` tab (id, itemId, timestamp, date, value, choices). */
 export function rowToEntry(r: Row): Entry | null {
   const id = str(r[0])
   const itemId = str(r[1])
@@ -143,6 +157,12 @@ interface ValueRange {
   values?: Row[]
 }
 
+interface SheetProps {
+  sheetId: number
+  title: string
+  gridProperties?: { columnCount?: number }
+}
+
 export class SheetsStore {
   readonly spreadsheetId: string
   private sheetIds: Record<TabName, number>
@@ -181,62 +201,110 @@ export class SheetsStore {
   private static async create(): Promise<SheetsStore> {
     const created = await apiFetch<{
       spreadsheetId: string
-      sheets: { properties: { sheetId: number; title: TabName } }[]
+      sheets: { properties: SheetProps }[]
     }>('core', SHEETS, {
       body: {
         properties: { title: SPREADSHEET_TITLE },
-        sheets: (Object.keys(TABS) as TabName[]).map((title) => ({
-          properties: { title, gridProperties: { frozenRowCount: 1 } },
+        sheets: TAB_NAMES.map((title) => ({
+          properties: {
+            title,
+            gridProperties:
+              title === 'Daily'
+                ? { frozenRowCount: 1, frozenColumnCount: 1 }
+                : { frozenRowCount: 1 },
+          },
         })),
       },
     })
     const store = new SheetsStore(created.spreadsheetId, SheetsStore.idMap(created.sheets))
-    await store.writeHeaders(Object.keys(TABS) as TabName[])
+    await store.writeHeaders(['Items', 'Settings'])
+    await store.setUpDaily()
     return store
   }
 
-  private static idMap(
-    sheets: { properties: { sheetId: number; title: string } }[],
-  ): Record<TabName, number> {
+  private static idMap(sheets: { properties: { sheetId: number; title: string } }[]): Record<TabName, number> {
     const map = {} as Record<TabName, number>
     for (const s of sheets) {
-      if (s.properties.title in TABS) map[s.properties.title as TabName] = s.properties.sheetId
+      if ((TAB_NAMES as readonly string[]).includes(s.properties.title)) {
+        map[s.properties.title as TabName] = s.properties.sheetId
+      }
     }
     return map
   }
 
   private static async attach(spreadsheetId: string): Promise<SheetsStore> {
-    const meta = await apiFetch<{ sheets: { properties: { sheetId: number; title: string } }[] }>(
+    const meta = await apiFetch<{ sheets: { properties: SheetProps }[] }>(
       'core',
       `${SHEETS}/${spreadsheetId}?fields=sheets.properties(sheetId,title)`,
     )
     let map = SheetsStore.idMap(meta.sheets)
-    const missing = (Object.keys(TABS) as TabName[]).filter((t) => !(t in map))
+    const missing = TAB_NAMES.filter((t) => !(t in map))
     if (missing.length > 0) {
       const res = await apiFetch<{
         replies: { addSheet: { properties: { sheetId: number; title: string } } }[]
       }>('core', `${SHEETS}/${spreadsheetId}:batchUpdate`, {
         body: {
           requests: missing.map((title) => ({
-            addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } },
+            addSheet: {
+              properties: {
+                title,
+                gridProperties:
+                  title === 'Daily'
+                    ? { frozenRowCount: 1, frozenColumnCount: 1 }
+                    : { frozenRowCount: 1 },
+              },
+            },
           })),
         },
       })
       map = { ...map, ...SheetsStore.idMap(res.replies.map((r) => r.addSheet)) }
     }
     const store = new SheetsStore(spreadsheetId, map)
-    // Also refresh Items/Entries headers: columns appended in later versions
-    // (categories, choices) have no header in spreadsheets created earlier.
-    const headerTabs = new Set<TabName>([...missing, 'Items', 'Entries'])
+    // Also refresh the Items header: columns appended in later versions
+    // (categories) have no header in spreadsheets created earlier.
+    const headerTabs = new Set<keyof typeof FIXED_HEADERS>(['Items'])
+    if (missing.includes('Settings')) headerTabs.add('Settings')
     await store.writeHeaders([...headerTabs])
+    if (missing.includes('Daily')) await store.setUpDaily()
+
+    const legacy = meta.sheets.find((s) => s.properties.title === LEGACY_ENTRIES_TAB)
+    if (legacy) await store.migrateLegacyEntries(legacy.properties.sheetId)
     return store
   }
 
-  private async writeHeaders(tabs: TabName[]): Promise<void> {
+  private async writeHeaders(tabs: (keyof typeof FIXED_HEADERS)[]): Promise<void> {
     await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
       body: {
         valueInputOption: 'RAW',
-        data: tabs.map((t) => ({ range: `${t}!A1:${lastColumn(t)}1`, values: [[...TABS[t]]] })),
+        data: tabs.map((t) => ({ range: `${t}!A1:${lastColumn(t)}1`, values: [[...FIXED_HEADERS[t]]] })),
+      },
+    })
+  }
+
+  /** Writes the Date column's header and hides the key row, so the tab reads like a plain log. */
+  private async setUpDaily(): Promise<void> {
+    await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
+      body: {
+        valueInputOption: 'RAW',
+        data: [{ range: `${DAILY_TAB}!A1:A2`, values: [['Date'], ['date']] }],
+      },
+    })
+    await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+      body: {
+        requests: [
+          {
+            updateDimensionProperties: {
+              range: {
+                sheetId: this.sheetIds.Daily,
+                dimension: 'ROWS',
+                startIndex: 1,
+                endIndex: 2,
+              },
+              properties: { hiddenByUser: true },
+              fields: 'hiddenByUser',
+            },
+          },
+        ],
       },
     })
   }
@@ -251,24 +319,29 @@ export class SheetsStore {
 
   async load(): Promise<LoadedData> {
     const params = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
-    for (const t of Object.keys(TABS) as TabName[]) params.append('ranges', `${t}!A2:${lastColumn(t)}`)
+    params.append('ranges', `Items!A2:${lastColumn('Items')}`)
+    // Row 2 holds the column keys, the rows below it are the days.
+    params.append('ranges', `${DAILY_TAB}!A2:ZZZ`)
+    params.append('ranges', `Settings!A2:${lastColumn('Settings')}`)
     const res = await apiFetch<{ valueRanges?: ValueRange[] }>(
       'core',
       `${SHEETS}/${this.spreadsheetId}/values:batchGet?${params}`,
     )
-    const [itemRows, entryRows, settingRows] = (res.valueRanges ?? []).map((v) => v.values ?? [])
+    const [itemRows, dailyRows, settingRows] = (res.valueRanges ?? []).map((v) => v.values ?? [])
+    const items = (itemRows ?? []).map(rowToItem).filter((x): x is Item => x !== null)
+    const [keyRow, ...dataRows] = dailyRows ?? []
     return {
-      items: (itemRows ?? []).map(rowToItem).filter((x): x is Item => x !== null),
-      entries: (entryRows ?? []).map(rowToEntry).filter((x): x is Entry => x !== null),
+      items,
+      entries: entriesFromSheet(items, keyRow ?? [], dataRows),
       settings: rowsToSettings(settingRows ?? []),
     }
   }
 
-  /** 1-based sheet row for each id in column A (row 1 is the header). */
-  private async rowIndex(tab: TabName): Promise<Map<string, number>> {
+  /** 1-based sheet row for each id in column A of the Items tab (row 1 is the header). */
+  private async itemRowIndex(): Promise<Map<string, number>> {
     const res = await apiFetch<ValueRange>(
       'core',
-      `${SHEETS}/${this.spreadsheetId}/values/${tab}!A:A?valueRenderOption=UNFORMATTED_VALUE`,
+      `${SHEETS}/${this.spreadsheetId}/values/Items!A:A?valueRenderOption=UNFORMATTED_VALUE`,
     )
     const map = new Map<string, number>()
     ;(res.values ?? []).forEach((r, i) => {
@@ -278,69 +351,150 @@ export class SheetsStore {
     return map
   }
 
+  private async readDailyHeader(): Promise<{ labels: Cell[]; keys: Cell[]; dates: string[] }> {
+    const params = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
+    params.append('ranges', `${DAILY_TAB}!1:2`)
+    params.append('ranges', `${DAILY_TAB}!A3:A`)
+    const res = await apiFetch<{ valueRanges?: ValueRange[] }>(
+      'core',
+      `${SHEETS}/${this.spreadsheetId}/values:batchGet?${params}`,
+    )
+    const [head, dateColumn] = (res.valueRanges ?? []).map((v) => v.values ?? [])
+    return {
+      labels: head?.[0] ?? [],
+      keys: head?.[1] ?? [],
+      dates: (dateColumn ?? []).map((r) => parseDateCell(r[0]) ?? ''),
+    }
+  }
+
   // ---- Writes --------------------------------------------------------------
 
-  private appendRows(tab: TabName, rows: Row[]): Promise<void> {
-    if (rows.length === 0) return Promise.resolve()
-    return apiFetch<void>(
-      'core',
-      `${SHEETS}/${this.spreadsheetId}/values/${tab}!A:${lastColumn(tab)}:append?${new URLSearchParams(
-        { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
-      )}`,
-      { body: { values: rows } },
-    )
+  private async appendRows(range: string, rows: Row[]): Promise<void> {
+    // Chunked so a large migration stays well under the request size limit.
+    for (let i = 0; i < rows.length; i += 400) {
+      await apiFetch<void>(
+        'core',
+        `${SHEETS}/${this.spreadsheetId}/values/${range}:append?${new URLSearchParams({
+          valueInputOption: 'RAW',
+          insertDataOption: 'INSERT_ROWS',
+        })}`,
+        { body: { values: rows.slice(i, i + 400) } },
+      )
+    }
   }
 
-  private async deleteRowsById(tab: TabName, ids: Set<string>): Promise<void> {
+  private async deleteRowsById(ids: Set<string>): Promise<void> {
     if (ids.size === 0) return
-    const index = await this.rowIndex(tab)
+    const index = await this.itemRowIndex()
     const rows = [...ids].map((id) => index.get(id)).filter((r): r is number => r !== undefined)
-    await this.deleteRowNumbers(tab, rows)
-  }
-
-  private async deleteRowNumbers(tab: TabName, rows: number[]): Promise<void> {
     if (rows.length === 0) return
     // Delete bottom-up so earlier deletions don't shift later row numbers.
     const requests = [...new Set(rows)]
       .sort((a, b) => b - a)
       .map((row) => ({
         deleteDimension: {
-          range: {
-            sheetId: this.sheetIds[tab],
-            dimension: 'ROWS',
-            startIndex: row - 1,
-            endIndex: row,
-          },
+          range: { sheetId: this.sheetIds.Items, dimension: 'ROWS', startIndex: row - 1, endIndex: row },
         },
       }))
     await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, { body: { requests } })
   }
 
-  addItem(item: Item): Promise<void> {
-    return this.enqueue(() => this.appendRows('Items', [itemToRow(item)]))
+  /**
+   * Reads the tab's header, lets `build` say which columns and cells to write,
+   * then writes them: new columns go on the right, new days at the bottom.
+   * Runs inside the write queue (callers are already queued).
+   */
+  private async writeDaily(
+    build: (existingKeys: string[]) => { columns: DailyColumn[]; cells: CellWrite[] },
+  ): Promise<void> {
+    const head = await this.readDailyHeader()
+    const { columns, cells } = build(head.keys.map(str).filter((k) => k !== ''))
+    const plan = planDailyWrite({
+      headerLabels: head.labels,
+      headerKeys: head.keys,
+      dates: head.dates,
+      columns,
+      cells,
+    })
+
+    if (plan.newColumns > 0) await this.growColumns(plan.width)
+    if (plan.updates.length > 0) {
+      await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
+        body: { valueInputOption: 'RAW', data: plan.updates },
+      })
+    }
+    await this.appendRows(`${DAILY_TAB}!A:A`, plan.appendRows)
+    if (plan.sortNeeded) {
+      await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+        body: {
+          requests: [
+            {
+              sortRange: {
+                range: { sheetId: this.sheetIds.Daily, startRowIndex: 2, startColumnIndex: 0 },
+                sortSpecs: [{ dimensionIndex: 0, sortOrder: 'ASCENDING' }],
+              },
+            },
+          ],
+        },
+      })
+    }
   }
 
-  updateItem(item: Item): Promise<void> {
-    return this.enqueue(async () => {
-      const row = (await this.rowIndex('Items')).get(item.id)
-      if (!row) return this.appendRows('Items', [itemToRow(item)])
-      await apiFetch(
-        'core',
-        `${SHEETS}/${this.spreadsheetId}/values/Items!A${row}:${lastColumn('Items')}${row}?valueInputOption=RAW`,
-        { method: 'PUT', body: { values: [itemToRow(item)] } },
-      )
+  /** A new sheet has 26 columns; add more when the tab needs them. */
+  private async growColumns(width: number): Promise<void> {
+    const meta = await apiFetch<{ sheets: { properties: SheetProps }[] }>(
+      'core',
+      `${SHEETS}/${this.spreadsheetId}?fields=sheets.properties(sheetId,gridProperties)`,
+    )
+    const grid = meta.sheets.find((s) => s.properties.sheetId === this.sheetIds.Daily)
+    const have = grid?.properties.gridProperties?.columnCount ?? 0
+    if (width <= have) return
+    await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+      body: {
+        requests: [
+          { appendDimension: { sheetId: this.sheetIds.Daily, dimension: 'COLUMNS', length: width - have } },
+        ],
+      },
     })
   }
 
+  /** Makes sure the items have their columns (and current names as headers). */
+  private ensureColumns(items: Item[]): Promise<void> {
+    if (items.length === 0) return Promise.resolve()
+    return this.writeDaily((existingKeys) => ({
+      columns: items.flatMap((i) => dailyColumns(i, itemColumns(i, [], existingKeys))),
+      cells: [],
+    }))
+  }
+
+  /** `history` fills the new item's earlier days; without it they stay blank. */
+  addItem(item: Item, history?: HistoryFill | null): Promise<void> {
+    return this.enqueue(async () => {
+      await this.appendRows(ITEMS_RANGE, [itemToRow(item)])
+      await this.writeDaily((existingKeys) => ({
+        columns: dailyColumns(item, itemColumns(item, [], existingKeys)),
+        cells: history ? historyCells(item, history, todayKey()) : [],
+      }))
+    })
+  }
+
+  updateItem(item: Item): Promise<void> {
+    return this.updateItems([item])
+  }
+
   addItems(items: Item[]): Promise<void> {
-    return this.enqueue(() => this.appendRows('Items', items.map(itemToRow)))
+    if (items.length === 0) return Promise.resolve()
+    return this.enqueue(async () => {
+      await this.appendRows(ITEMS_RANGE, items.map(itemToRow))
+      await this.ensureColumns(items)
+    })
   }
 
   /** Overwrites many items with a single row lookup and a single write. */
   updateItems(items: Item[]): Promise<void> {
     if (items.length === 0) return Promise.resolve()
     return this.enqueue(async () => {
-      const index = await this.rowIndex('Items')
+      const index = await this.itemRowIndex()
       const toAppend: Row[] = []
       const updates: { range: string; values: Row[] }[] = []
       for (const item of items) {
@@ -359,71 +513,44 @@ export class SheetsStore {
           body: { valueInputOption: 'RAW', data: updates },
         })
       }
-      await this.appendRows('Items', toAppend)
+      await this.appendRows(ITEMS_RANGE, toAppend)
+      // A new sub-category option is a new column; a rename is a new header.
+      await this.ensureColumns(items)
     })
   }
 
-  /** Removes the item and every entry that belongs to it. */
+  /** Removes the item and its columns (so every day it was logged on). */
   deleteItem(itemId: string): Promise<void> {
     return this.enqueue(async () => {
-      const entryRes = await apiFetch<ValueRange>(
-        'core',
-        `${SHEETS}/${this.spreadsheetId}/values/Entries!A:B?valueRenderOption=UNFORMATTED_VALUE`,
-      )
-      const entryRows: number[] = []
-      ;(entryRes.values ?? []).forEach((r, i) => {
-        if (i > 0 && str(r[1]) === itemId) entryRows.push(i + 1)
-      })
-      await this.deleteRowNumbers('Entries', entryRows)
-      await this.deleteRowsById('Items', new Set([itemId]))
-    })
-  }
-
-  addEntries(entries: Entry[]): Promise<void> {
-    return this.enqueue(() => this.appendRows('Entries', entries.map(entryToRow)))
-  }
-
-  updateEntry(entry: Entry): Promise<void> {
-    return this.enqueue(async () => {
-      const row = (await this.rowIndex('Entries')).get(entry.id)
-      if (!row) return this.appendRows('Entries', [entryToRow(entry)])
-      await apiFetch(
-        'core',
-        `${SHEETS}/${this.spreadsheetId}/values/Entries!A${row}:${lastColumn('Entries')}${row}?valueInputOption=RAW`,
-        { method: 'PUT', body: { values: [entryToRow(entry)] } },
-      )
-    })
-  }
-
-  deleteEntries(ids: string[]): Promise<void> {
-    return this.enqueue(() => this.deleteRowsById('Entries', new Set(ids)))
-  }
-
-  /** Inserts or overwrites entries by id (used by Google Health sync). */
-  upsertEntries(entries: Entry[]): Promise<void> {
-    if (entries.length === 0) return Promise.resolve()
-    return this.enqueue(async () => {
-      const index = await this.rowIndex('Entries')
-      const toAppend: Row[] = []
-      const updates: { range: string; values: Row[] }[] = []
-      for (const e of entries) {
-        const row = index.get(e.id)
-        if (row) {
-          updates.push({
-            range: `Entries!A${row}:${lastColumn('Entries')}${row}`,
-            values: [entryToRow(e)],
-          })
-        } else {
-          toAppend.push(entryToRow(e))
-        }
-      }
-      if (updates.length > 0) {
-        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
-          body: { valueInputOption: 'RAW', data: updates },
+      const head = await this.readDailyHeader()
+      const columns = head.keys
+        .map((k, i) => ({ i, def: parseColumnKey(str(k)) }))
+        .filter((c) => c.def?.itemId === itemId)
+        .map((c) => c.i)
+        .sort((a, b) => b - a)
+      if (columns.length > 0) {
+        // Highest first, so earlier deletions don't shift the later ones.
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+          body: {
+            requests: columns.map((i) => ({
+              deleteDimension: {
+                range: { sheetId: this.sheetIds.Daily, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 },
+              },
+            })),
+          },
         })
       }
-      await this.appendRows('Entries', toAppend)
+      await this.deleteRowsById(new Set([itemId]))
     })
+  }
+
+  /**
+   * Saves the given days (all of an item's entries on each) into their cells,
+   * adding columns and rows as needed. Used for every entry change and for Health sync.
+   */
+  saveDays(days: DayWrite[], settings: Settings): Promise<void> {
+    if (days.length === 0) return Promise.resolve()
+    return this.enqueue(() => this.writeDaily((existingKeys) => dayWritesToCells(days, settings, existingKeys)))
   }
 
   saveSettings(settings: Settings): Promise<void> {
@@ -433,6 +560,57 @@ export class SheetsStore {
         `${SHEETS}/${this.spreadsheetId}/values/Settings!A2:B3?valueInputOption=RAW`,
         { method: 'PUT', body: { values: settingsToRows(settings) } },
       )
+    })
+  }
+
+  // ---- Migration -----------------------------------------------------------
+
+  /**
+   * Spreadsheets from before the `Daily` tab hold one row per entry on `Entries`.
+   * Folds them into `Daily` once, then renames that tab so it is neither read
+   * again nor lost. It is only run when `Daily` has no days yet.
+   */
+  private migrateLegacyEntries(legacySheetId: number): Promise<void> {
+    return this.enqueue(async () => {
+      const params = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' })
+      params.append('ranges', `Items!A2:${lastColumn('Items')}`)
+      params.append('ranges', `${LEGACY_ENTRIES_TAB}!A2:${colLetter(LEGACY_ENTRY_COLUMNS - 1)}`)
+      params.append('ranges', `Settings!A2:${lastColumn('Settings')}`)
+      params.append('ranges', `${DAILY_TAB}!A3:A`)
+      const res = await apiFetch<{ valueRanges?: ValueRange[] }>(
+        'core',
+        `${SHEETS}/${this.spreadsheetId}/values:batchGet?${params}`,
+      )
+      const [itemRows, entryRows, settingRows, dayRows] = (res.valueRanges ?? []).map(
+        (v) => v.values ?? [],
+      )
+      const alreadyMigrated = (dayRows ?? []).some((r) => parseDateCell(r[0]) !== null)
+      if (!alreadyMigrated) {
+        const items = (itemRows ?? []).map(rowToItem).filter((x): x is Item => x !== null)
+        const entries = (entryRows ?? []).map(rowToEntry).filter((x): x is Entry => x !== null)
+        const settings = rowsToSettings(settingRows ?? [])
+        // Items first, in order, so their columns line up the way they were created.
+        await this.ensureColumns(items)
+        await this.writeDaily((existingKeys) =>
+          dayWritesToCells(daysFromEntries(items, entries), settings, existingKeys),
+        )
+      }
+      try {
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+          body: {
+            requests: [
+              {
+                updateSheetProperties: {
+                  properties: { sheetId: legacySheetId, title: LEGACY_ENTRIES_RETIRED },
+                  fields: 'title',
+                },
+              },
+            ],
+          },
+        })
+      } catch {
+        /* e.g. a tab with that name exists; the data is already in Daily, so carry on */
+      }
     })
   }
 }

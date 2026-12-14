@@ -11,6 +11,8 @@ import {
   formatChoices,
   parseCategories,
   parseChoices,
+  permutationCount,
+  permutationsOf,
   resolveChoices,
   serializeCategories,
   serializeChoices,
@@ -153,5 +155,32 @@ describe('breakdowns', () => {
       dailyValue(yesNo, filterByBreakdown(es, { category, option }), day, DEFAULT_SETTINGS)
     expect(value(entries, 'Healthy', 'Unhealthy')).toBe(1)
     expect(value([entries[0]], 'Amount', 'A lot')).toBe(0)
+  })
+})
+
+describe('permutations', () => {
+  it('lists every full combination in category order', () => {
+    expect(permutationsOf(categories)).toEqual([
+      { Amount: 'A little', Healthy: 'Healthy' },
+      { Amount: 'A little', Healthy: 'Unhealthy' },
+      { Amount: 'A lot', Healthy: 'Healthy' },
+      { Amount: 'A lot', Healthy: 'Unhealthy' },
+    ])
+    expect(permutationCount(categories)).toBe(4)
+  })
+
+  it('has none without categories', () => {
+    expect(permutationsOf([])).toEqual([])
+    expect(permutationCount([])).toBe(0)
+  })
+
+  it('rejects categories that would make too many sheet columns', () => {
+    const wide = Array.from({ length: 4 }, (_, i) => ({
+      name: `Cat ${i}`,
+      options: ['a', 'b', 'c'],
+    })) // 81 combinations
+    const result = cleanCategories(wide)
+    expect('error' in result && result.error).toMatch(/81 combinations/)
+    expect('categories' in cleanCategories(wide.slice(0, 3))).toBe(true) // 27
   })
 })

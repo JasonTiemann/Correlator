@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { PageId } from '../App'
-import { dailyValue, formatItemValue, formatNumber } from '../lib/aggregate'
+import { dailyValue, formatItemValue, formatNumber, formatWithUnit } from '../lib/aggregate'
 import {
   breakdownLabel,
   breakdownsOf,
@@ -8,11 +7,29 @@ import {
   formatChoices,
   type Breakdown,
 } from '../lib/categories'
-import { addDays, dayRange, formatShortDate, formatTime, todayKey } from '../lib/dates'
+import {
+  addDays,
+  dayRange,
+  formatShortDate,
+  formatTime,
+  parseDateKey,
+  todayKey,
+} from '../lib/dates'
 import { useApp } from '../state/app'
 import type { Entry, Item, Settings } from '../types'
 
-const RANGES = [7, 14, 30, 90] as const
+type Range = 'today' | 'week' | 'month' | 'year' | 'all'
+
+const RANGES: { id: Range; label: string }[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
+  { id: 'all', label: 'All' },
+]
+
+/** Days covered by the fixed ranges, counting back from (and including) today. */
+const RANGE_DAYS: Partial<Record<Range, number>> = { week: 7, month: 30, year: 365 }
 
 interface Point {
   date: string
@@ -102,40 +119,124 @@ function buildPoints(
   })
 }
 
-export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void }) {
+function EmptyHistory() {
+  return (
+    <div className="card empty">
+      <h2>No history yet</h2>
+      <p className="muted">Create an item and log something with the + button to see it here.</p>
+    </div>
+  )
+}
+
+/** What was logged today, item by item, with the individual entries so they can be removed. */
+function TodayView() {
+  const { items, grouped, settings, deleteEntries } = useApp()
+  const today = todayKey()
+
+  const logged = items
+    .map((item) => ({ item, entries: grouped.get(item.id)?.get(today) ?? [] }))
+    .filter((row) => row.entries.length > 0)
+  const notYet = items.filter(
+    (i) => i.enabled && i.source === 'manual' && !(grouped.get(i.id)?.get(today)?.length ?? 0),
+  )
+
+  return (
+    <div className="stack">
+      <h2 className="section-title">
+        {parseDateKey(today).toLocaleDateString([], {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+        })}
+      </h2>
+
+      {logged.length === 0 ? (
+        <div className="card empty">
+          <h3>Nothing logged today</h3>
+          <p className="muted">Tap the + button to log something.</p>
+        </div>
+      ) : (
+        <ul className="stack plain-list">
+          {logged.map(({ item, entries }) => {
+            const sorted = [...entries].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+            return (
+              <li key={item.id} className="card stack-sm">
+                <div className="item-head">
+                  <h3>
+                    {item.name}
+                    {item.source === 'health' && <span className="badge health">Google Health</span>}
+                  </h3>
+                  <strong className="item-summary">
+                    {formatItemValue(item, dailyValue(item, entries, today, settings))}
+                  </strong>
+                </div>
+                {item.source === 'manual' && (
+                  <ul className="entry-list">
+                    {sorted.map((e) => (
+                      <li key={e.id}>
+                        <span className="entry-time">
+                          {item.type === 'boolean' ? 'Done' : formatTime(e.timestamp)}
+                        </span>
+                        {formatChoices(item, e.choices) && (
+                          <span className="entry-choices">{formatChoices(item, e.choices)}</span>
+                        )}
+                        {item.type === 'value' && e.value !== null && (
+                          <span className="entry-value">{formatWithUnit(e.value, item.unit)}</span>
+                        )}
+                        <button
+                          className="icon-btn"
+                          onClick={() => void deleteEntries([e.id])}
+                          aria-label={`Delete ${item.name} entry`}
+                          title="Delete entry"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      {notYet.length > 0 && (
+        <p className="muted small-text">Not logged yet today: {notYet.map((i) => i.name).join(', ')}</p>
+      )}
+    </div>
+  )
+}
+
+/** Week / month / year / all: per-item chart, stats and the entries in that window. */
+function TrendView({ range }: { range: Exclude<Range, 'today'> }) {
   const { items, grouped, settings, deleteEntries } = useApp()
   const [selected, setSelected] = useState<string>('')
-  const [range, setRange] = useState<(typeof RANGES)[number]>(30)
   // Index into the item's breakdowns; -1 means the item as a whole.
   const [breakdownIndex, setBreakdownIndex] = useState(-1)
 
   const item = items.find((i) => i.id === selected) ?? items[0]
+  const byDate = item ? grouped.get(item.id) : undefined
   const days = useMemo(() => {
     const today = todayKey()
-    return dayRange(addDays(today, -(range - 1)), today)
-  }, [range])
+    const fixed = RANGE_DAYS[range]
+    if (fixed) return dayRange(addDays(today, -(fixed - 1)), today)
+    // "All" starts at the item's first entry, but never shows fewer than a week.
+    let first = addDays(today, -6)
+    for (const d of byDate?.keys() ?? []) if (d < first) first = d
+    return dayRange(first, today)
+  }, [range, byDate])
 
-  if (!item) {
-    return (
-      <div className="card empty">
-        <h2>No history yet</h2>
-        <p className="muted">Create an item and log something to see trends here.</p>
-        <button className="btn primary" onClick={() => onNavigate('items')}>
-          Create an item
-        </button>
-      </div>
-    )
-  }
+  if (!item) return <EmptyHistory />
 
-  const byDate = grouped.get(item.id)
   const breakdowns = breakdownsOf(item)
   const breakdown = breakdowns[breakdownIndex] ?? null
   const points = buildPoints(item, days, byDate, settings, breakdown)
   const s = stats(item, points)
-  const recent = filterByBreakdown([...(byDate?.values() ?? [])].flat(), breakdown)
-  const recentEntries = recent
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-    .slice(0, 25)
+  const inRange = filterByBreakdown([...(byDate?.values() ?? [])].flat(), breakdown).filter(
+    (e) => e.date >= days[0],
+  )
+  const recentEntries = inRange.sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, 50)
 
   return (
     <div className="stack">
@@ -173,21 +274,6 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
             </select>
           </label>
         )}
-        <div className="field">
-          <span>Range</span>
-          <div className="segmented" role="group" aria-label="Date range">
-            {RANGES.map((r) => (
-              <button
-                key={r}
-                className={range === r ? 'active' : ''}
-                aria-pressed={range === r}
-                onClick={() => setRange(r)}
-              >
-                {r}d
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       <section className="card stack-sm">
@@ -222,12 +308,13 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
 
       {item.source === 'manual' && recentEntries.length > 0 && (
         <section className="card stack-sm">
-          <h3>Recent entries</h3>
+          <h3>Entries</h3>
           <ul className="entry-list wide">
             {recentEntries.map((e) => (
               <li key={e.id}>
                 <span className="entry-time">
-                  {formatShortDate(e.date)} · {formatTime(e.timestamp)}
+                  {formatShortDate(e.date)}
+                  {item.type !== 'boolean' && ` · ${formatTime(e.timestamp)}`}
                 </span>
                 {formatChoices(item, e.choices) && (
                   <span className="entry-choices">{formatChoices(item, e.choices)}</span>
@@ -248,8 +335,41 @@ export function HistoryPage({ onNavigate }: { onNavigate: (p: PageId) => void })
               </li>
             ))}
           </ul>
+          {inRange.length > recentEntries.length && (
+            <p className="muted small-text">Showing the latest {recentEntries.length} entries.</p>
+          )}
         </section>
       )}
     </div>
   )
 }
+
+export function HistoryPage() {
+  const { items } = useApp()
+  const [range, setRange] = useState<Range>('today')
+
+  return (
+    <div className="stack">
+      <div className="segmented full" role="group" aria-label="Time range">
+        {RANGES.map((r) => (
+          <button
+            key={r.id}
+            className={range === r.id ? 'active' : ''}
+            aria-pressed={range === r.id}
+            onClick={() => setRange(r.id)}
+          >
+            {r.label}
+          </button>
+        ))}
+      </div>
+      {items.length === 0 ? (
+        <EmptyHistory />
+      ) : range === 'today' ? (
+        <TodayView />
+      ) : (
+        <TrendView range={range} />
+      )}
+    </div>
+  )
+}
+
