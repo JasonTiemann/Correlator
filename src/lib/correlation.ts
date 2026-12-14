@@ -17,6 +17,7 @@ export interface Series {
   label: string
   itemName: string
   source: ItemSource
+  healthKey: string
   breakdown: Breakdown | null
   firstDate: string
   lastDate: string
@@ -197,6 +198,7 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
       label: item.name,
       itemName: item.name,
       source: item.source,
+      healthKey: item.healthKey,
       breakdown: null,
       firstDate,
       lastDate,
@@ -210,6 +212,7 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
         label: `${item.name} (${breakdownLabel(b)})`,
         itemName: item.name,
         source: item.source,
+        healthKey: item.healthKey,
         breakdown: b,
         firstDate,
         lastDate,
@@ -269,6 +272,56 @@ function pickBestForwardLag(a: Series, b: Series, maxLag: number): BestLag | nul
   return best
 }
 
+// ---- Obvious & disallowed pair filtering ----------------------------------
+
+/** Order-independent canonical key for a pair of series. */
+export function correlationPairKey(keyA: string, keyB: string): string {
+  return keyA < keyB ? JSON.stringify([keyA, keyB]) : JSON.stringify([keyB, keyA])
+}
+
+/**
+ * Pairs of Google Health keys that are mechanically/physically redundant
+ * (e.g. steps directly determine distance; floors directly determine elevation gain).
+ */
+const OBVIOUS_HEALTH_PAIRS: readonly [string, string][] = [
+  ['steps', 'distance'],
+  ['floors', 'altitude'],
+  ['active-minutes', 'active-zone-minutes'],
+  ['total-calories', 'active-energy-burned'],
+]
+
+const OBVIOUS_HEALTH_SET = new Set(
+  OBVIOUS_HEALTH_PAIRS.map(([a, b]) => correlationPairKey(a, b)),
+)
+
+const NAME_ALIAS_GROUPS: readonly (readonly [string, RegExp])[] = [
+  ['steps', /^(daily\s+)?steps?$/i],
+  ['distance', /^(total\s+|walking\s+|running\s+)?distance$/i],
+  ['floors', /^(floors?(\s+climbed)?|stairs?(\s+climbed)?)$/i],
+  ['altitude', /^(elevation(\s+gain)?|altitude(\s+gained)?)$/i],
+  ['active-minutes', /^active\s+minutes?$/i],
+  ['active-zone-minutes', /^active\s+zone\s+minutes?$/i],
+  ['total-calories', /^total\s+calories(\s+burned)?$/i],
+  ['active-energy-burned', /^active\s+(calories|energy)(\s+burned)?$/i],
+]
+
+function canonicalConcept(s: Series): string | null {
+  if (s.healthKey) return s.healthKey
+  const name = s.itemName.trim()
+  for (const [concept, re] of NAME_ALIAS_GROUPS) {
+    if (re.test(name)) return concept
+  }
+  return null
+}
+
+/** True when two series measure essentially the same physical quantity or a direct derivative. */
+export function isObviousPair(a: Series, b: Series): boolean {
+  const ca = canonicalConcept(a)
+  const cb = canonicalConcept(b)
+  if (!ca || !cb) return false
+  return OBVIOUS_HEALTH_SET.has(correlationPairKey(ca, cb))
+}
+
 /**
  * Computes all viable correlations across enabled items and their breakdowns,
  * establishing probable cause-and-effect via temporal precedence (1..MAX_LAG_DAYS)
@@ -280,6 +333,7 @@ export function computeCorrelations(
   settings: Settings,
 ): CorrelationResult[] {
   const allSeries = buildAllSeries(items, entries, settings)
+  const disallowed = new Set(settings.disallowedCorrelations.map((d) => d.pairKey))
   const results: CorrelationResult[] = []
 
   for (let i = 0; i < allSeries.length; i++) {
@@ -288,6 +342,8 @@ export function computeCorrelations(
       const b = allSeries[j]
       // Do not correlate an item with its own breakdown or two breakdowns of the same item.
       if (a.itemId === b.itemId) continue
+      if (isObviousPair(a, b)) continue
+      if (disallowed.has(correlationPairKey(a.key, b.key))) continue
 
       const sameDay = laggedStat(a, b, 0)
       const aToB = pickBestForwardLag(a, b, MAX_LAG_DAYS)

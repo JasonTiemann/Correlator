@@ -110,6 +110,58 @@ function TrackingSection() {
   )
 }
 
+function CorrelationsSection() {
+  const { settings, saveSettings } = useApp()
+  const disallowed = settings.disallowedCorrelations
+
+  const allowPair = (pairKey: string) => {
+    void saveSettings({
+      ...settings,
+      disallowedCorrelations: disallowed.filter((d) => d.pairKey !== pairKey),
+    })
+  }
+
+  const restoreAll = () => {
+    void saveSettings({ ...settings, disallowedCorrelations: [] })
+  }
+
+  return (
+    <section className="card stack-sm">
+      <div className="row gap center-v">
+        <h2 className="grow">Disallowed correlations</h2>
+        {disallowed.length > 1 && (
+          <button className="btn small ghost" onClick={restoreAll}>
+            Restore all
+          </button>
+        )}
+      </div>
+      {disallowed.length === 0 ? (
+        <p className="muted">
+          No disallowed correlations. You can disallow any correlation from the Correlations tab
+          to hide it, and restore it here at any time.
+        </p>
+      ) : (
+        <ul className="health-list">
+          {disallowed.map((d) => (
+            <li key={d.pairKey} className="health-row center-v">
+              <span className="grow">
+                {d.labelA} ↔ {d.labelB}
+              </span>
+              <button
+                className="btn small"
+                onClick={() => allowPair(d.pairKey)}
+                aria-label={`Allow correlation between ${d.labelA} and ${d.labelB}`}
+              >
+                Allow
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function HealthSection() {
   const { settings, saveSettings } = useApp()
   return (
@@ -158,6 +210,12 @@ const GROUPS: Group[] = [
     title: 'Tracking',
     description: 'When your day starts',
     render: () => <TrackingSection />,
+  },
+  {
+    id: 'correlations',
+    title: 'Correlations',
+    description: 'Manage disallowed correlations',
+    render: () => <CorrelationsSection />,
   },
   {
     id: 'health',

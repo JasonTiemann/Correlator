@@ -106,7 +106,11 @@ describe('legacy entry rows', () => {
 
 describe('settings rows', () => {
   it('round-trips', () => {
-    const s = { dayStartHour: 6, healthSyncDays: 90 }
+    const s = {
+      dayStartHour: 6,
+      healthSyncDays: 90,
+      disallowedCorrelations: [{ pairKey: '["a","b"]', labelA: 'A', labelB: 'B' }],
+    }
     expect(rowsToSettings(settingsToRows(s))).toEqual(s)
   })
 
@@ -117,6 +121,9 @@ describe('settings rows', () => {
     })
     expect(rowsToSettings([['healthSyncDays', 'abc']])).toMatchObject({
       healthSyncDays: DEFAULT_SETTINGS.healthSyncDays,
+    })
+    expect(rowsToSettings([['disallowedCorrelations', '{bad json']])).toMatchObject({
+      disallowedCorrelations: [],
     })
   })
 })

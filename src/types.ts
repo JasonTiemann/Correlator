@@ -43,16 +43,25 @@ export interface Entry {
   choices: Record<string, string>
 }
 
+export interface DisallowedCorrelation {
+  pairKey: string
+  labelA: string
+  labelB: string
+}
+
 export interface Settings {
   /** Hour (0-23) at which a day "starts" for time-weighting value items. */
   dayStartHour: number
   /** How many days back a Google Health sync fetches. */
   healthSyncDays: number
+  /** Correlation pairs the user explicitly disallowed from appearing. */
+  disallowedCorrelations: DisallowedCorrelation[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   dayStartHour: 8,
   healthSyncDays: 30,
+  disallowedCorrelations: [],
 }
 
 export const ITEM_TYPE_LABELS: Record<ItemType, string> = {

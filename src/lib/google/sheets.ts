@@ -1,4 +1,4 @@
-import type { Entry, Item, ItemSource, ItemType, Settings } from '../../types'
+import type { DisallowedCorrelation, Entry, Item, ItemSource, ItemType, Settings } from '../../types'
 import { DEFAULT_SETTINGS } from '../../types'
 import { parseCategories, parseChoices, serializeCategories } from '../categories'
 import { todayKey } from '../dates'
@@ -124,10 +124,37 @@ export function rowToEntry(r: Row): Entry | null {
   return { id, itemId, timestamp, date, value: num(r[4]), choices: parseChoices(r[5]) }
 }
 
+function parseDisallowedCorrelations(cell: Cell): DisallowedCorrelation[] {
+  const rawText = str(cell).trim()
+  if (!rawText) return []
+  try {
+    const parsed: unknown = JSON.parse(rawText)
+    if (!Array.isArray(parsed)) return []
+    const out: DisallowedCorrelation[] = []
+    for (const entry of parsed) {
+      if (
+        typeof entry === 'object' &&
+        entry !== null &&
+        !Array.isArray(entry) &&
+        typeof (entry as Record<string, unknown>).pairKey === 'string' &&
+        typeof (entry as Record<string, unknown>).labelA === 'string' &&
+        typeof (entry as Record<string, unknown>).labelB === 'string'
+      ) {
+        const rec = entry as Record<string, string>
+        if (rec.pairKey) out.push({ pairKey: rec.pairKey, labelA: rec.labelA, labelB: rec.labelB })
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 export function settingsToRows(s: Settings): Row[] {
   return [
     ['dayStartHour', s.dayStartHour],
     ['healthSyncDays', s.healthSyncDays],
+    ['disallowedCorrelations', JSON.stringify(s.disallowedCorrelations)],
   ]
 }
 
@@ -142,6 +169,7 @@ export function rowsToSettings(rows: Row[]): Settings {
       days !== null && days >= 1 && days <= 365
         ? Math.floor(days)
         : DEFAULT_SETTINGS.healthSyncDays,
+    disallowedCorrelations: parseDisallowedCorrelations(map.get('disallowedCorrelations')),
   }
 }
 
@@ -555,10 +583,11 @@ export class SheetsStore {
 
   saveSettings(settings: Settings): Promise<void> {
     return this.enqueue(async () => {
+      const rows = settingsToRows(settings)
       await apiFetch(
         'core',
-        `${SHEETS}/${this.spreadsheetId}/values/Settings!A2:B3?valueInputOption=RAW`,
-        { method: 'PUT', body: { values: settingsToRows(settings) } },
+        `${SHEETS}/${this.spreadsheetId}/values/Settings!A2:B${1 + rows.length}?valueInputOption=RAW`,
+        { method: 'PUT', body: { values: rows } },
       )
     })
   }

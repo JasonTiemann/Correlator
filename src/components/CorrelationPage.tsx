@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { formatNumber } from '../lib/aggregate'
 import {
   computeCorrelations,
+  correlationPairKey,
   MIN_CORRELATION_DAYS,
   type CorrelationResult,
 } from '../lib/correlation'
@@ -40,8 +41,20 @@ function strengthLabel(s: CorrelationResult['strength']): string {
 }
 
 export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
-  const { items, entries, settings } = useApp()
+  const { items, entries, settings, saveSettings } = useApp()
   const [filter, setFilter] = useState<Filter>('all')
+
+  const disallow = (c: CorrelationResult) => {
+    const pairKey = correlationPairKey(c.cause.key, c.effect.key)
+    if (settings.disallowedCorrelations.some((d) => d.pairKey === pairKey)) return
+    void saveSettings({
+      ...settings,
+      disallowedCorrelations: [
+        ...settings.disallowedCorrelations,
+        { pairKey, labelA: c.cause.label, labelB: c.effect.label },
+      ],
+    })
+  }
 
   const results = useMemo(
     () => computeCorrelations(items, entries, settings),
@@ -175,9 +188,18 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
                   {formatNumber(Math.abs(c.r), 2)} · p {formatPValue(c.pValue)} · {c.sampleSize}{' '}
                   days
                 </span>
-                <button className="btn small ghost" onClick={() => onNavigate('history')}>
-                  History
-                </button>
+                <div className="row gap">
+                  <button
+                    className="btn small ghost"
+                    onClick={() => disallow(c)}
+                    aria-label={`Disallow correlation between ${c.cause.label} and ${c.effect.label}`}
+                  >
+                    Disallow
+                  </button>
+                  <button className="btn small ghost" onClick={() => onNavigate('history')}>
+                    History
+                  </button>
+                </div>
               </div>
             </li>
           )

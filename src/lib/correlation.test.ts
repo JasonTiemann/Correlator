@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from './dates'
-import { computeCorrelations, pearsonPValue, pearsonR } from './correlation'
+import { computeCorrelations, correlationPairKey, pearsonPValue, pearsonR } from './correlation'
 import { DEFAULT_SETTINGS, type Entry, type Item } from '../types'
 
 const makeItem = (overrides: Partial<Item> & { id: string; name: string }): Item => ({
@@ -169,5 +169,72 @@ describe('computeCorrelations', () => {
       entries.push(makeEntry('b', date, i * 3))
     }
     expect(computeCorrelations([a, b], entries, DEFAULT_SETTINGS)).toEqual([])
+  })
+
+  it('excludes obvious redundant pairs like steps/distance and floors/elevation', () => {
+    const steps = makeItem({ id: 'h-steps', name: 'Steps', source: 'health', healthKey: 'steps' })
+    const distance = makeItem({
+      id: 'h-dist',
+      name: 'Distance',
+      source: 'health',
+      healthKey: 'distance',
+    })
+    const floors = makeItem({ id: 'h-floors', name: 'Floors climbed', source: 'health', healthKey: 'floors' })
+    const elevation = makeItem({
+      id: 'h-alt',
+      name: 'Elevation gain',
+      source: 'health',
+      healthKey: 'altitude',
+    })
+    const manualFloors = makeItem({ id: 'm-floors', name: 'Floors' })
+    const manualElev = makeItem({ id: 'm-elev', name: 'Elevation' })
+
+    const entries: Entry[] = []
+    for (let i = 0; i < 14; i++) {
+      const date = addDays('2026-06-01', i)
+      entries.push(makeEntry('h-steps', date, 5000 + i * 500))
+      entries.push(makeEntry('h-dist', date, 3.5 + i * 0.35))
+      entries.push(makeEntry('h-floors', date, i % 5))
+      entries.push(makeEntry('h-alt', date, (i % 5) * 3))
+      entries.push(makeEntry('m-floors', date, i * 2))
+      entries.push(makeEntry('m-elev', date, i * 6))
+    }
+
+    const results = computeCorrelations(
+      [steps, distance, floors, elevation, manualFloors, manualElev],
+      entries,
+      DEFAULT_SETTINGS,
+    )
+    const hasPair = (id1: string, id2: string) =>
+      results.some(
+        (c) =>
+          (c.cause.itemId === id1 && c.effect.itemId === id2) ||
+          (c.cause.itemId === id2 && c.effect.itemId === id1),
+      )
+
+    expect(hasPair('h-steps', 'h-dist')).toBe(false)
+    expect(hasPair('h-floors', 'h-alt')).toBe(false)
+    expect(hasPair('m-floors', 'm-elev')).toBe(false)
+  })
+
+  it('excludes user-disallowed correlation pairs regardless of order', () => {
+    const a = makeItem({ id: 'a', name: 'Coffee' })
+    const b = makeItem({ id: 'b', name: 'Focus' })
+    const entries: Entry[] = []
+    for (let i = 0; i < 12; i++) {
+      const date = addDays('2026-07-01', i)
+      entries.push(makeEntry('a', date, i))
+      entries.push(makeEntry('b', date, i * 2))
+    }
+
+    expect(computeCorrelations([a, b], entries, DEFAULT_SETTINGS)).toHaveLength(1)
+
+    const withDisallowed = {
+      ...DEFAULT_SETTINGS,
+      disallowedCorrelations: [
+        { pairKey: correlationPairKey('b', 'a'), labelA: 'Focus', labelB: 'Coffee' },
+      ],
+    }
+    expect(computeCorrelations([a, b], entries, withDisallowed)).toEqual([])
   })
 })
