@@ -1,0 +1,259 @@
+import type { HealthScopeGroup } from './google/auth'
+
+/**
+ * Metrics we can pull from the Google Health API, one number per day.
+ *
+ * Field names come from the v4 reference (DailyRollupDataPoint and the
+ * `*RollupValue` messages). Most data types expose `dailyRollUp`; sleep only
+ * supports `list`, so it is aggregated client-side.
+ */
+
+export type HealthMetricMode = 'rollup' | 'sleep'
+
+export interface HealthMetric {
+  /** Google Health data type id used in URLs, e.g. "steps" or "active-minutes". */
+  key: string
+  label: string
+  description: string
+  unit: string
+  scope: HealthScopeGroup
+  mode: HealthMetricMode
+  /** Max days per dailyRollUp request (14 for the high-volume types, else 90). */
+  maxRangeDays: number
+  /** Digits kept when storing/displaying. */
+  decimals: number
+  /** Pulls the day's number out of a DailyRollupDataPoint, or undefined if absent. */
+  extract: (point: Record<string, unknown>) => number | undefined
+}
+
+type Json = Record<string, unknown>
+
+/** int64 fields arrive as JSON strings ("3822"); doubles as numbers. */
+export function toNumber(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
+
+function at(obj: unknown, path: string[]): unknown {
+  let cur: unknown = obj
+  for (const p of path) {
+    if (cur === null || typeof cur !== 'object') return undefined
+    cur = (cur as Json)[p]
+  }
+  return cur
+}
+
+/** Reads `path` as a number and multiplies by `scale`. */
+const field =
+  (path: string[], scale = 1) =>
+  (point: Json): number | undefined => {
+    const n = toNumber(at(point, path))
+    return n === undefined ? undefined : n * scale
+  }
+
+/** Parses a protobuf Duration JSON string like "3600s" or "90.5s" into seconds. */
+export function durationSeconds(v: unknown): number | undefined {
+  if (typeof v !== 'string') return toNumber(v)
+  const m = /^(-?\d+(?:\.\d+)?)s$/.exec(v.trim())
+  return m ? Number(m[1]) : undefined
+}
+
+const activeZoneMinutes = (point: Json): number | undefined => {
+  const parts = ['sumInCardioHeartZone', 'sumInPeakHeartZone', 'sumInFatBurnHeartZone'].map((k) =>
+    toNumber(at(point, ['activeZoneMinutes', k])),
+  )
+  if (parts.every((p) => p === undefined)) return undefined
+  return parts.reduce<number>((sum, p) => sum + (p ?? 0), 0)
+}
+
+const sedentaryMinutes = (point: Json): number | undefined => {
+  const s = durationSeconds(at(point, ['sedentaryPeriod', 'durationSum']))
+  return s === undefined ? undefined : s / 60
+}
+
+const rollup = (
+  m: Omit<HealthMetric, 'mode' | 'maxRangeDays'> & { maxRangeDays?: number },
+): HealthMetric => ({ mode: 'rollup', maxRangeDays: 90, ...m })
+
+export const HEALTH_METRICS: HealthMetric[] = [
+  rollup({
+    key: 'steps',
+    label: 'Steps',
+    description: 'Total steps per day',
+    unit: 'steps',
+    scope: 'activity',
+    decimals: 0,
+    extract: field(['steps', 'countSum']),
+  }),
+  rollup({
+    key: 'distance',
+    label: 'Distance',
+    description: 'Total distance moved per day',
+    unit: 'km',
+    scope: 'activity',
+    decimals: 2,
+    extract: field(['distance', 'millimetersSum'], 1e-6),
+  }),
+  rollup({
+    key: 'floors',
+    label: 'Floors climbed',
+    description: 'Floors climbed per day',
+    unit: 'floors',
+    scope: 'activity',
+    decimals: 0,
+    extract: field(['floors', 'countSum']),
+  }),
+  rollup({
+    key: 'altitude',
+    label: 'Elevation gain',
+    description: 'Total altitude gained per day',
+    unit: 'm',
+    scope: 'activity',
+    decimals: 0,
+    extract: field(['altitude', 'gainMillimetersSum'], 1e-3),
+  }),
+  rollup({
+    key: 'active-minutes',
+    label: 'Active minutes',
+    description: 'Minutes spent in activity',
+    unit: 'min',
+    scope: 'activity',
+    maxRangeDays: 14,
+    decimals: 0,
+    extract: field(['activeMinutes', 'activeMinutesSum']),
+  }),
+  rollup({
+    key: 'active-zone-minutes',
+    label: 'Active Zone Minutes',
+    description: 'Fat burn, cardio and peak zone minutes combined',
+    unit: 'min',
+    scope: 'activity',
+    decimals: 0,
+    extract: activeZoneMinutes,
+  }),
+  rollup({
+    key: 'sedentary-period',
+    label: 'Sedentary time',
+    description: 'Total time spent sedentary',
+    unit: 'min',
+    scope: 'activity',
+    decimals: 0,
+    extract: sedentaryMinutes,
+  }),
+  rollup({
+    key: 'total-calories',
+    label: 'Total calories burned',
+    description: 'Resting + active energy per day',
+    unit: 'kcal',
+    scope: 'activity',
+    maxRangeDays: 14,
+    decimals: 0,
+    extract: field(['totalCalories', 'kcalSum']),
+  }),
+  rollup({
+    key: 'active-energy-burned',
+    label: 'Active calories burned',
+    description: 'Energy burned through activity',
+    unit: 'kcal',
+    scope: 'activity',
+    decimals: 0,
+    extract: field(['activeEnergyBurned', 'kcalSum']),
+  }),
+  rollup({
+    key: 'run-vo2-max',
+    label: 'Run VO2 max',
+    description: 'Average run VO2 max',
+    unit: 'ml/kg/min',
+    scope: 'activity',
+    decimals: 1,
+    extract: field(['runVo2Max', 'rateAvg']),
+  }),
+  rollup({
+    key: 'heart-rate',
+    label: 'Average heart rate',
+    description: 'Mean heart rate across the day',
+    unit: 'bpm',
+    scope: 'metrics',
+    maxRangeDays: 14,
+    decimals: 0,
+    extract: field(['heartRate', 'beatsPerMinuteAvg']),
+  }),
+  rollup({
+    key: 'weight',
+    label: 'Weight',
+    description: 'Average weight logged that day',
+    unit: 'kg',
+    scope: 'metrics',
+    decimals: 1,
+    extract: field(['weight', 'weightGramsAvg'], 1e-3),
+  }),
+  rollup({
+    key: 'body-fat',
+    label: 'Body fat',
+    description: 'Average body fat percentage',
+    unit: '%',
+    scope: 'metrics',
+    decimals: 1,
+    extract: field(['bodyFat', 'bodyFatPercentageAvg']),
+  }),
+  rollup({
+    key: 'blood-glucose',
+    label: 'Blood glucose',
+    description: 'Average blood glucose',
+    unit: 'mg/dL',
+    scope: 'metrics',
+    decimals: 0,
+    extract: field(['bloodGlucose', 'bloodGlucoseMilligramsPerDeciliterAvg']),
+  }),
+  rollup({
+    key: 'core-body-temperature',
+    label: 'Body temperature',
+    description: 'Average core body temperature',
+    unit: '°C',
+    scope: 'metrics',
+    decimals: 1,
+    extract: field(['coreBodyTemperature', 'temperatureCelsiusAvg']),
+  }),
+  rollup({
+    key: 'hydration-log',
+    label: 'Water intake',
+    description: 'Volume of fluids logged',
+    unit: 'mL',
+    scope: 'nutrition',
+    decimals: 0,
+    extract: field(['hydrationLog', 'millilitersSum']),
+  }),
+  rollup({
+    key: 'nutrition-log',
+    label: 'Calories eaten',
+    description: 'Energy from logged food',
+    unit: 'kcal',
+    scope: 'nutrition',
+    decimals: 0,
+    extract: field(['nutritionLog', 'energy', 'kcalSum']),
+  }),
+  {
+    key: 'sleep',
+    label: 'Sleep',
+    description: 'Time asleep, summed per day (by wake-up date)',
+    unit: 'hours',
+    scope: 'sleep',
+    mode: 'sleep',
+    maxRangeDays: 90,
+    decimals: 2,
+    extract: () => undefined,
+  },
+]
+
+export const HEALTH_METRICS_BY_KEY: Record<string, HealthMetric> = Object.fromEntries(
+  HEALTH_METRICS.map((m) => [m.key, m]),
+)
+
+export function roundTo(n: number, decimals: number): number {
+  const f = 10 ** decimals
+  return Math.round(n * f) / f
+}
