@@ -1607,6 +1607,124 @@ input[type='range'] {
   color: var(--health);
 }
 
+.corr-graph-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem;
+}
+.corr-graph-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  touch-action: manipulation;
+  user-select: none;
+}
+.corr-edge-group,
+.corr-node-group {
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.corr-edge-group.dimmed,
+.corr-node-group.dimmed {
+  opacity: 0.22;
+}
+.corr-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+}
+.corr-edge {
+  fill: none;
+  stroke-linecap: round;
+}
+.corr-edge.pos {
+  stroke: var(--accent);
+}
+.corr-edge.neg {
+  stroke: var(--health);
+}
+.corr-edge.same-day {
+  stroke-dasharray: 5 4;
+}
+.corr-edge-group.selected .corr-edge {
+  filter: drop-shadow(0 0 4px var(--accent-glow));
+}
+.corr-arrow-head.pos {
+  fill: var(--accent);
+}
+.corr-arrow-head.neg {
+  fill: var(--health);
+}
+.corr-lag-bg {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.corr-lag-text {
+  fill: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+.corr-node {
+  fill: var(--surface);
+  stroke-width: 2.5;
+}
+.corr-node.manual {
+  stroke: var(--accent);
+}
+.corr-node.health {
+  stroke: var(--health);
+}
+.corr-node-group.selected .corr-node {
+  fill: var(--accent-soft);
+  stroke-width: 3.5;
+}
+.corr-node-degree {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+}
+.corr-node-label {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.corr-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.corr-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.corr-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.corr-legend-swatch.pos {
+  background: var(--accent);
+}
+.corr-legend-swatch.neg {
+  background: var(--health);
+}
+.corr-legend-line {
+  width: 16px;
+  height: 0;
+  border-top: 2px solid var(--muted);
+  display: inline-block;
+}
+.corr-legend-line.dashed {
+  border-top-style: dashed;
+}
+
 /* ==========================================================================
    PWA Notices & Misc
    ========================================================================== */

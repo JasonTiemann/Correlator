@@ -8,10 +8,12 @@ import {
 } from '../lib/correlation'
 import type { Navigate } from '../nav'
 import { useApp } from '../state/app'
+import { CorrelationGraph } from './CorrelationGraph'
 
 const MIN_ITEMS = 2
 
 type Filter = 'all' | 'causal' | 'same-day'
+type ViewMode = 'list' | 'graph'
 
 function formatPValue(p: number): string {
   if (p < 0.001) return '< 0.001'
@@ -43,6 +45,7 @@ function strengthLabel(s: CorrelationResult['strength']): string {
 export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
   const { items, entries, settings, saveSettings } = useApp()
   const [filter, setFilter] = useState<Filter>('all')
+  const [view, setView] = useState<ViewMode>('list')
 
   const disallow = (c: CorrelationResult) => {
     const pairKey = correlationPairKey(c.cause.key, c.effect.key)
@@ -115,7 +118,7 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
 
   return (
     <div className="stack">
-      <div className="row gap center-v">
+      <div className="row gap center-v wrap">
         <div className="grow">
           <h2 className="section-title">Correlations</h2>
           <p className="muted small-text">
@@ -123,31 +126,59 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
             {trackedItems} items &amp; {trackedDays} days
           </p>
         </div>
-        {hasBothKinds && (
-          <div className="segmented" role="group" aria-label="Filter correlations">
+        <div className="row gap wrap">
+          <div className="segmented" role="group" aria-label="Correlation view">
             <button
-              className={filter === 'all' ? 'active' : ''}
-              onClick={() => setFilter('all')}
+              type="button"
+              className={view === 'list' ? 'active' : ''}
+              onClick={() => setView('list')}
             >
-              All
+              List
             </button>
             <button
-              className={filter === 'causal' ? 'active' : ''}
-              onClick={() => setFilter('causal')}
+              type="button"
+              className={view === 'graph' ? 'active' : ''}
+              onClick={() => setView('graph')}
             >
-              Cause → Effect
-            </button>
-            <button
-              className={filter === 'same-day' ? 'active' : ''}
-              onClick={() => setFilter('same-day')}
-            >
-              Same-day
+              Graph
             </button>
           </div>
-        )}
+          {hasBothKinds && (
+            <div className="segmented" role="group" aria-label="Filter correlations">
+              <button
+                type="button"
+                className={filter === 'all' ? 'active' : ''}
+                onClick={() => setFilter('all')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={filter === 'causal' ? 'active' : ''}
+                onClick={() => setFilter('causal')}
+              >
+                Cause → Effect
+              </button>
+              <button
+                type="button"
+                className={filter === 'same-day' ? 'active' : ''}
+                onClick={() => setFilter('same-day')}
+              >
+                Same-day
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <ul className="plain-list stack-sm">
+      {view === 'graph' ? (
+        <CorrelationGraph
+          results={visible}
+          onDisallow={disallow}
+          onOpenHistory={() => onNavigate('history')}
+        />
+      ) : (
+        <ul className="plain-list stack-sm">
         {visible.map((c) => {
           const pct = Math.round(Math.abs(c.r) * 100)
           const sign = c.r > 0 ? '+' : '−'
@@ -204,7 +235,8 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
             </li>
           )
         })}
-      </ul>
+        </ul>
+      )}
     </div>
   )
 }
