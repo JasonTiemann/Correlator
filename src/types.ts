@@ -6,6 +6,8 @@ export type CorrelationRole = 'either' | 'cause' | 'effect'
 
 export type ValueAggregation = 'timeWeighted' | 'latest'
 
+export type UnitSystem = 'metric' | 'imperial'
+
 /**
  * A named group of options on an item (e.g. "Amount": A lot / A little). Each
  * entry records one option per category; the first option is the default when logging.
@@ -64,12 +66,15 @@ export interface Settings {
   healthSyncDays: number
   /** Correlation pairs the user explicitly disallowed from appearing. */
   disallowedCorrelations: DisallowedCorrelation[]
+  /** Preferred display unit system for Google Health metrics. */
+  unitSystem: UnitSystem
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   dayStartHour: 8,
   healthSyncDays: 30,
   disallowedCorrelations: [],
+  unitSystem: 'metric',
 }
 
 export const CORRELATION_ROLE_LABELS: Record<CorrelationRole, string> = {
@@ -98,4 +103,9 @@ export const VALUE_AGGREGATION_LABELS: Record<ValueAggregation, string> = {
 export const VALUE_AGGREGATION_HELP: Record<ValueAggregation, string> = {
   timeWeighted: 'Weights each reading by how long it held through the day.',
   latest: 'Uses only the most recent reading logged that day.',
+}
+
+export const UNIT_SYSTEM_LABELS: Record<UnitSystem, string> = {
+  metric: 'Metric (kg, km, °C)',
+  imperial: 'Imperial (lbs, mi, °F)',
 }

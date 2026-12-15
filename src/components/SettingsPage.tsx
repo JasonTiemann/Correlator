@@ -2,10 +2,12 @@ import type { ReactNode } from 'react'
 import { promptInstall, usePwa } from '../lib/pwa'
 import type { SettingsSection } from '../nav'
 import { useApp } from '../state/app'
+import { UNIT_SYSTEM_LABELS, type UnitSystem } from '../types'
 import { HealthPage } from './HealthPage'
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 const SYNC_DAYS = [7, 14, 30, 60, 90, 180, 365]
+const UNIT_SYSTEMS: UnitSystem[] = ['metric', 'imperial']
 
 function formatHour(h: number): string {
   const d = new Date()
@@ -106,6 +108,21 @@ function TrackingSection() {
         A value entry counts for the hours since your previous entry that day. The first entry
         counts for the hours since this time.
       </p>
+      <div className="field">
+        <span>Units (for Google Health metrics)</span>
+        <div className="segmented full" role="group" aria-label="Unit system">
+          {UNIT_SYSTEMS.map((u) => (
+            <button
+              key={u}
+              type="button"
+              className={settings.unitSystem === u ? 'active' : ''}
+              onClick={() => void saveSettings({ ...settings, unitSystem: u })}
+            >
+              {UNIT_SYSTEM_LABELS[u]}
+            </button>
+          ))}
+        </div>
+      </div>
     </section>
   )
 }

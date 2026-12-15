@@ -192,7 +192,11 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
   }
 
   return (
-    <CardShell summary={latest === null ? 'No value' : `Day: ${formatItemValue(item, latest)}`}>
+    <CardShell
+      summary={
+        latest === null ? 'No value' : `Day: ${formatItemValue(item, latest, settings.unitSystem)}`
+      }
+    >
       <ChoicePicker item={item} choices={choices} onPick={pick} />
       {slider && (
         <div className="slider-row">
@@ -259,7 +263,7 @@ export function HealthRow({ item, date, entries, settings }: CardProps) {
   return (
     <li className="health-row">
       <span>{item.name}</span>
-      <strong>{formatItemValue(item, v)}</strong>
+      <strong>{formatItemValue(item, v, settings.unitSystem)}</strong>
     </li>
   )
 }

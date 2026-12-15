@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cleanCategories } from '../lib/categories'
 import { addDays, todayKey } from '../lib/dates'
 import { MAX_HISTORY_DAYS, type HistoryFill } from '../lib/google/dailySheet'
+import { displayItemUnit } from '../lib/units'
 import { useApp } from '../state/app'
 import {
   CORRELATION_ROLE_LABELS,
@@ -319,7 +320,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
 }
 
 function ItemRow({ item }: { item: Item }) {
-  const { updateItem, deleteItem, entries } = useApp()
+  const { updateItem, deleteItem, entries, settings } = useApp()
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(item.name)
   const [unit, setUnit] = useState(item.unit)
@@ -461,7 +462,7 @@ function ItemRow({ item }: { item: Item }) {
                 {item.type === 'value' && item.aggregation === 'latest' && (
                   <span className="badge">{VALUE_AGGREGATION_LABELS.latest}</span>
                 )}
-                {item.unit && <span> · {item.unit}</span>}
+                {item.unit && <span> · {displayItemUnit(item, settings.unitSystem)}</span>}
                 {(item.min !== null || item.max !== null) && (
                   <span>
                     {' '}

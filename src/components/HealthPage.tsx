@@ -1,5 +1,6 @@
 import { HEALTH_SCOPE_LABELS, type HealthScopeGroup } from '../lib/google/auth'
 import { HEALTH_METRICS } from '../lib/healthCatalog'
+import { convertMetricUnit } from '../lib/units'
 import { useApp } from '../state/app'
 
 const GROUP_ORDER: HealthScopeGroup[] = ['activity', 'metrics', 'nutrition', 'sleep']
@@ -160,7 +161,7 @@ export function HealthPage() {
                     <div className="grow">
                       <strong>{m.label}</strong>
                       <div className="muted small-text">
-                        {m.description} · {m.unit}
+                        {m.description} · {convertMetricUnit(m.unit, settings.unitSystem)}
                       </div>
                       {err && <div className="field-error small-text">Sync failed: {err}</div>}
                       {!granted && (

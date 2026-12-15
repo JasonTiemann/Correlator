@@ -1,5 +1,6 @@
-import type { Entry, Item, Settings } from '../types'
+import type { Entry, Item, Settings, UnitSystem } from '../types'
 import { dayStartAt } from './dates'
+import { displayItemValue } from './units'
 
 const HOUR_MS = 3_600_000
 
@@ -101,14 +102,20 @@ export function formatWithUnit(value: number, unit: string): string {
   return unit === '%' ? `${n}%` : `${n} ${unit}`
 }
 
-export function formatItemValue(item: Item, value: number | null): string {
+export function formatItemValue(
+  item: Item,
+  value: number | null,
+  unitSystem: UnitSystem = 'metric',
+): string {
   if (value === null) return '—'
   switch (item.type) {
     case 'boolean':
       return value ? 'Yes' : 'No'
     case 'timestamp':
       return value === 1 ? '1 time' : `${formatNumber(value, 0)} times`
-    case 'value':
-      return formatWithUnit(value, item.unit)
+    case 'value': {
+      const converted = displayItemValue(item, value, unitSystem)
+      return formatWithUnit(converted.value, converted.unit)
+    }
   }
 }

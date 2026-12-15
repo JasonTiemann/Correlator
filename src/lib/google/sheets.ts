@@ -174,6 +174,7 @@ export function settingsToRows(s: Settings): Row[] {
     ['dayStartHour', s.dayStartHour],
     ['healthSyncDays', s.healthSyncDays],
     ['disallowedCorrelations', JSON.stringify(s.disallowedCorrelations)],
+    ['unitSystem', s.unitSystem],
   ]
 }
 
@@ -181,6 +182,7 @@ export function rowsToSettings(rows: Row[]): Settings {
   const map = new Map(rows.map((r) => [str(r[0]), r[1]]))
   const hour = num(map.get('dayStartHour'))
   const days = num(map.get('healthSyncDays'))
+  const rawUnit = str(map.get('unitSystem'))
   return {
     dayStartHour:
       hour !== null && hour >= 0 && hour <= 23 ? Math.floor(hour) : DEFAULT_SETTINGS.dayStartHour,
@@ -189,6 +191,7 @@ export function rowsToSettings(rows: Row[]): Settings {
         ? Math.floor(days)
         : DEFAULT_SETTINGS.healthSyncDays,
     disallowedCorrelations: parseDisallowedCorrelations(map.get('disallowedCorrelations')),
+    unitSystem: rawUnit === 'imperial' ? 'imperial' : DEFAULT_SETTINGS.unitSystem,
   }
 }
 

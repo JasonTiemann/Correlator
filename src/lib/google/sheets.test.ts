@@ -131,6 +131,7 @@ describe('settings rows', () => {
       dayStartHour: 6,
       healthSyncDays: 90,
       disallowedCorrelations: [{ pairKey: '["a","b"]', labelA: 'A', labelB: 'B' }],
+      unitSystem: 'imperial' as const,
     }
     expect(rowsToSettings(settingsToRows(s))).toEqual(s)
   })
@@ -145,6 +146,9 @@ describe('settings rows', () => {
     })
     expect(rowsToSettings([['disallowedCorrelations', '{bad json']])).toMatchObject({
       disallowedCorrelations: [],
+    })
+    expect(rowsToSettings([['unitSystem', 'bogus']])).toMatchObject({
+      unitSystem: 'metric',
     })
   })
 })

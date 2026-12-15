@@ -16,7 +16,8 @@ import {
   todayKey,
 } from '../lib/dates'
 import { useApp } from '../state/app'
-import type { Entry, Item, Settings } from '../types'
+import { displayItemUnit, displayItemValue } from '../lib/units'
+import type { Entry, Item, Settings, UnitSystem } from '../types'
 
 type Range = 'today' | 'week' | 'month' | 'year' | 'all'
 
@@ -36,7 +37,21 @@ interface Point {
   value: number | null
 }
 
-function BarChart({ item, points }: { item: Item; points: Point[] }) {
+function formatPointValue(item: Item, value: number | null, unitSystem: UnitSystem): string {
+  if (value === null) return '—'
+  if (item.type !== 'value') return formatItemValue(item, value)
+  return formatWithUnit(value, displayItemUnit(item, unitSystem))
+}
+
+function BarChart({
+  item,
+  points,
+  unitSystem,
+}: {
+  item: Item
+  points: Point[]
+  unitSystem: UnitSystem
+}) {
   const W = 640
   const H = 180
   const padL = 36
@@ -74,7 +89,7 @@ function BarChart({ item, points }: { item: Item; points: Point[] }) {
                 rx={2}
                 className={item.source === 'health' ? 'bar health' : 'bar'}
               >
-                <title>{`${formatShortDate(p.date)}: ${formatItemValue(item, p.value)}`}</title>
+                <title>{`${formatShortDate(p.date)}: ${formatPointValue(item, p.value, unitSystem)}`}</title>
               </rect>
             )}
             {i % step === 0 && (
@@ -114,8 +129,12 @@ function buildPoints(
   return days.map((date) => {
     const es = filterByBreakdown(byDate?.get(date) ?? [], breakdown)
     // Untracked days are gaps, except booleans/counters where "nothing" is a real zero.
-    const v = dailyValue(item, es, date, settings)
-    return { date, value: v }
+    const raw = dailyValue(item, es, date, settings)
+    const value =
+      raw !== null && item.type === 'value'
+        ? displayItemValue(item, raw, settings.unitSystem).value
+        : raw
+    return { date, value }
   })
 }
 
@@ -167,7 +186,7 @@ function TodayView() {
                     {item.source === 'health' && <span className="badge health">Google Health</span>}
                   </h3>
                   <strong className="item-summary">
-                    {formatItemValue(item, dailyValue(item, entries, today, settings))}
+                    {formatItemValue(item, dailyValue(item, entries, today, settings), settings.unitSystem)}
                   </strong>
                 </div>
                 {item.source === 'manual' && (
@@ -277,7 +296,7 @@ function TrendView({ range }: { range: Exclude<Range, 'today'> }) {
       </div>
 
       <section className="card stack-sm">
-        <BarChart item={item} points={points} />
+        <BarChart item={item} points={points} unitSystem={settings.unitSystem} />
         {s ? (
           <dl className="stats">
             <div>
@@ -288,15 +307,15 @@ function TrendView({ range }: { range: Exclude<Range, 'today'> }) {
               <>
                 <div>
                   <dt>Average</dt>
-                  <dd>{formatItemValue(item, s.avg)}</dd>
+                  <dd>{formatPointValue(item, s.avg, settings.unitSystem)}</dd>
                 </div>
                 <div>
                   <dt>Low</dt>
-                  <dd>{formatItemValue(item, s.min)}</dd>
+                  <dd>{formatPointValue(item, s.min, settings.unitSystem)}</dd>
                 </div>
                 <div>
                   <dt>High</dt>
-                  <dd>{formatItemValue(item, s.max)}</dd>
+                  <dd>{formatPointValue(item, s.max, settings.unitSystem)}</dd>
                 </div>
               </>
             )}
