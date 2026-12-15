@@ -42,6 +42,21 @@ export function timeWeightedDayValue(
   return weighted / totalWeight
 }
 
+/** Value of the chronologically latest numeric entry, or null when there are none. */
+export function latestDayValue(entries: Pick<Entry, 'timestamp' | 'value'>[]): number | null {
+  let bestTime = -Infinity
+  let bestValue: number | null = null
+  for (const e of entries) {
+    if (e.value === null) continue
+    const t = new Date(e.timestamp).getTime()
+    if (Number.isFinite(t) && t >= bestTime) {
+      bestTime = t
+      bestValue = e.value
+    }
+  }
+  return bestValue
+}
+
 /** The single number that represents an item on a given day, or null if untracked. */
 export function dailyValue(
   item: Item,
@@ -55,7 +70,9 @@ export function dailyValue(
     case 'timestamp':
       return dayEntries.length
     case 'value':
-      return timeWeightedDayValue(dayEntries, date, settings.dayStartHour)
+      return item.aggregation === 'latest'
+        ? latestDayValue(dayEntries)
+        : timeWeightedDayValue(dayEntries, date, settings.dayStartHour)
   }
 }
 

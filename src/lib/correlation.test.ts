@@ -14,6 +14,7 @@ const makeItem = (overrides: Partial<Item> & { id: string; name: string }): Item
   createdAt: '2026-01-01T00:00:00.000Z',
   categories: [],
   role: 'either',
+  aggregation: 'timeWeighted',
   ...overrides,
 })
 

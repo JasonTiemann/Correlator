@@ -21,6 +21,7 @@ const item: Item = {
   createdAt: '2026-03-10T10:00:00.000Z',
   categories: [],
   role: 'either',
+  aggregation: 'timeWeighted',
 }
 
 describe('item rows', () => {
@@ -85,6 +86,15 @@ describe('item rows', () => {
 
     const legacy = itemToRow(causeItem).slice(0, 11)
     expect(rowToItem(legacy)?.role).toBe('either')
+  })
+
+  it('round-trips value aggregation and defaults legacy rows to timeWeighted', () => {
+    const latestItem: Item = { ...item, aggregation: 'latest' }
+    expect(rowToItem(itemToRow(latestItem))?.aggregation).toBe('latest')
+    expect(rowToItem(itemToRow(item))?.aggregation).toBe('timeWeighted')
+
+    const legacy = itemToRow(latestItem).slice(0, 12)
+    expect(rowToItem(legacy)?.aggregation).toBe('timeWeighted')
   })
 })
 

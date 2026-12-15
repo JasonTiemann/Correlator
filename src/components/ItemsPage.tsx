@@ -7,15 +7,46 @@ import {
   CORRELATION_ROLE_LABELS,
   ITEM_TYPE_HELP,
   ITEM_TYPE_LABELS,
+  VALUE_AGGREGATION_HELP,
+  VALUE_AGGREGATION_LABELS,
   type CorrelationRole,
   type Item,
   type ItemCategory,
   type ItemType,
+  type ValueAggregation,
 } from '../types'
 import { CategoriesEditor } from './CategoriesEditor'
 
 const TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
 const ROLES: CorrelationRole[] = ['either', 'cause', 'effect']
+const AGGREGATIONS: ValueAggregation[] = ['timeWeighted', 'latest']
+
+function AggregationPicker({
+  value,
+  onChange,
+}: {
+  value: ValueAggregation
+  onChange: (a: ValueAggregation) => void
+}) {
+  return (
+    <div className="field">
+      <span>Daily value</span>
+      <div className="segmented full" role="group" aria-label="Daily value">
+        {AGGREGATIONS.map((a) => (
+          <button
+            key={a}
+            type="button"
+            className={value === a ? 'active' : ''}
+            onClick={() => onChange(a)}
+          >
+            {VALUE_AGGREGATION_LABELS[a]}
+          </button>
+        ))}
+      </div>
+      <span className="muted small-text">{VALUE_AGGREGATION_HELP[value]}</span>
+    </div>
+  )
+}
 
 function RolePicker({
   value,
@@ -59,6 +90,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
   const [unit, setUnit] = useState('')
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
+  const [aggregation, setAggregation] = useState<ValueAggregation>('timeWeighted')
   const [categories, setCategories] = useState<ItemCategory[]>([])
   const [role, setRole] = useState<CorrelationRole>('either')
   const earliest = addDays(todayKey(), -MAX_HISTORY_DAYS)
@@ -120,6 +152,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
       max: hi,
       categories: cleaned.categories,
       role,
+      aggregation: type === 'value' ? aggregation : 'timeWeighted',
       history,
     })
     close()
@@ -179,43 +212,46 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
         </fieldset>
 
         {type === 'value' && (
-          <div className="row gap wrap">
-            <label className="field grow">
-              <span>Unit (optional)</span>
-              <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="kg, cups, hrs…" />
-            </label>
-            <label className="field grow">
-              <span>Minimum (optional)</span>
-              <input
-                type="number"
-                step="any"
-                value={min}
-                onChange={(e) => setMin(e.target.value)}
-                placeholder="no limit"
-              />
-            </label>
-            <label className="field grow">
-              <span>Maximum (optional)</span>
-              <input
-                type="number"
-                step="any"
-                value={max}
-                onChange={(e) => setMax(e.target.value)}
-                placeholder="no limit"
-              />
-            </label>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => {
-                setUnit('%')
-                setMin('0')
-                setMax('100')
-              }}
-            >
-              Use 0–100 %
-            </button>
-          </div>
+          <>
+            <div className="row gap wrap">
+              <label className="field grow">
+                <span>Unit (optional)</span>
+                <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="kg, cups, hrs…" />
+              </label>
+              <label className="field grow">
+                <span>Minimum (optional)</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={min}
+                  onChange={(e) => setMin(e.target.value)}
+                  placeholder="no limit"
+                />
+              </label>
+              <label className="field grow">
+                <span>Maximum (optional)</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={max}
+                  onChange={(e) => setMax(e.target.value)}
+                  placeholder="no limit"
+                />
+              </label>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setUnit('%')
+                  setMin('0')
+                  setMax('100')
+                }}
+              >
+                Use 0–100 %
+              </button>
+            </div>
+            <AggregationPicker value={aggregation} onChange={setAggregation} />
+          </>
         )}
 
         <CategoriesEditor value={categories} onChange={setCategories} />
@@ -289,6 +325,7 @@ function ItemRow({ item }: { item: Item }) {
   const [unit, setUnit] = useState(item.unit)
   const [min, setMin] = useState(item.min?.toString() ?? '')
   const [max, setMax] = useState(item.max?.toString() ?? '')
+  const [aggregation, setAggregation] = useState<ValueAggregation>(item.aggregation)
   const [categories, setCategories] = useState<ItemCategory[]>(item.categories)
   const [role, setRole] = useState<CorrelationRole>(item.role)
   const [error, setError] = useState<string | null>(null)
@@ -321,6 +358,7 @@ function ItemRow({ item }: { item: Item }) {
       max: hi,
       categories: nextCategories,
       role,
+      aggregation: item.type === 'value' && item.source === 'manual' ? aggregation : item.aggregation,
     })
     setEditing(false)
   }
@@ -342,31 +380,34 @@ function ItemRow({ item }: { item: Item }) {
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
           </label>
           {item.type === 'value' && item.source === 'manual' && (
-            <div className="row gap wrap">
-              <label className="field grow">
-                <span>Unit</span>
-                <input value={unit} onChange={(e) => setUnit(e.target.value)} />
-              </label>
-              <label className="field grow">
-                <span>Minimum</span>
-                <input type="number" step="any" value={min} onChange={(e) => setMin(e.target.value)} />
-              </label>
-              <label className="field grow">
-                <span>Maximum</span>
-                <input type="number" step="any" value={max} onChange={(e) => setMax(e.target.value)} />
-              </label>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => {
-                  setUnit('%')
-                  setMin('0')
-                  setMax('100')
-                }}
-              >
-                Use 0–100 %
-              </button>
-            </div>
+            <>
+              <div className="row gap wrap">
+                <label className="field grow">
+                  <span>Unit</span>
+                  <input value={unit} onChange={(e) => setUnit(e.target.value)} />
+                </label>
+                <label className="field grow">
+                  <span>Minimum</span>
+                  <input type="number" step="any" value={min} onChange={(e) => setMin(e.target.value)} />
+                </label>
+                <label className="field grow">
+                  <span>Maximum</span>
+                  <input type="number" step="any" value={max} onChange={(e) => setMax(e.target.value)} />
+                </label>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setUnit('%')
+                    setMin('0')
+                    setMax('100')
+                  }}
+                >
+                  Use 0–100 %
+                </button>
+              </div>
+              <AggregationPicker value={aggregation} onChange={setAggregation} />
+            </>
           )}
           {item.source === 'manual' && (
             <>
@@ -391,6 +432,7 @@ function ItemRow({ item }: { item: Item }) {
                 setError(null)
                 setCategories(item.categories)
                 setRole(item.role)
+                setAggregation(item.aggregation)
               }}
             >
               Cancel
@@ -415,6 +457,9 @@ function ItemRow({ item }: { item: Item }) {
                 {item.source === 'health' && <span className="badge health">Google Health</span>}
                 {item.role !== 'either' && (
                   <span className="badge">{CORRELATION_ROLE_LABELS[item.role]}</span>
+                )}
+                {item.type === 'value' && item.aggregation === 'latest' && (
+                  <span className="badge">{VALUE_AGGREGATION_LABELS.latest}</span>
                 )}
                 {item.unit && <span> · {item.unit}</span>}
                 {(item.min !== null || item.max !== null) && (

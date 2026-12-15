@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Item } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
-import { dailyValue, formatItemValue, timeWeightedDayValue } from './aggregate'
+import { dailyValue, formatItemValue, latestDayValue, timeWeightedDayValue } from './aggregate'
 
 const day = '2026-03-10'
 const at = (h: number, m = 0) => new Date(2026, 2, 10, h, m, 0, 0).toISOString()
@@ -109,6 +109,7 @@ const baseItem: Item = {
   createdAt: at(0),
   categories: [],
   role: 'either',
+  aggregation: 'timeWeighted',
 }
 
 const entry = (over: Partial<Entry>): Entry => ({
@@ -146,6 +147,40 @@ describe('dailyValue', () => {
 
   it('value: a single entry is the day value', () => {
     expect(dailyValue(baseItem, [entry({ value: 72.5 })], day, DEFAULT_SETTINGS)).toBe(72.5)
+  })
+
+  it('value (latest): takes the chronologically latest entry', () => {
+    const latestItem: Item = { ...baseItem, aggregation: 'latest' }
+    const es = [
+      entry({ value: 50, timestamp: at(15) }),
+      entry({ value: 30, timestamp: at(9) }),
+      entry({ value: 80, timestamp: at(12) }),
+    ]
+    expect(dailyValue(latestItem, es, day, DEFAULT_SETTINGS)).toBe(50)
+    expect(dailyValue(latestItem, [], day, DEFAULT_SETTINGS)).toBeNull()
+  })
+})
+
+describe('latestDayValue', () => {
+  it('returns null when empty or all values are null', () => {
+    expect(latestDayValue([])).toBeNull()
+    expect(latestDayValue([{ timestamp: at(10), value: null }])).toBeNull()
+  })
+
+  it('picks the latest entry regardless of array order and breaks ties by last seen', () => {
+    expect(
+      latestDayValue([
+        { timestamp: at(10), value: 10 },
+        { timestamp: at(14), value: 42 },
+        { timestamp: at(12), value: 25 },
+      ]),
+    ).toBe(42)
+    expect(
+      latestDayValue([
+        { timestamp: at(12), value: 1 },
+        { timestamp: at(12), value: 2 },
+      ]),
+    ).toBe(2)
   })
 })
 

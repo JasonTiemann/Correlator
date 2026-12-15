@@ -16,6 +16,7 @@ function makeItem(id: string, source: Item['source']): Item {
     createdAt: '2026-01-01T00:00:00.000Z',
     categories: [],
     role: 'either',
+    aggregation: 'timeWeighted',
   }
 }
 

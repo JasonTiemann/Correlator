@@ -6,6 +6,7 @@ import type {
   ItemSource,
   ItemType,
   Settings,
+  ValueAggregation,
 } from '../../types'
 import { DEFAULT_SETTINGS } from '../../types'
 import { parseCategories, parseChoices, serializeCategories } from '../categories'
@@ -48,6 +49,7 @@ export const ITEM_HEADERS = [
   'createdAt',
   'categories',
   'role',
+  'aggregation',
 ] as const
 export const SETTINGS_HEADERS = ['key', 'value'] as const
 
@@ -98,6 +100,7 @@ export function itemToRow(i: Item): Row {
     i.createdAt,
     serializeCategories(i.categories),
     i.role,
+    i.aggregation,
   ]
 }
 
@@ -111,6 +114,8 @@ export function rowToItem(r: Row): Item | null {
   if (!id || !ITEM_TYPES.includes(type)) return null
   const rawRole = str(r[11])
   const role: CorrelationRole = rawRole === 'cause' || rawRole === 'effect' ? rawRole : 'either'
+  const rawAgg = str(r[12])
+  const aggregation: ValueAggregation = rawAgg === 'latest' ? 'latest' : 'timeWeighted'
   return {
     id,
     name: str(r[1]),
@@ -124,6 +129,7 @@ export function rowToItem(r: Row): Item | null {
     createdAt: str(r[9]),
     categories: parseCategories(r[10]),
     role,
+    aggregation,
   }
 }
 

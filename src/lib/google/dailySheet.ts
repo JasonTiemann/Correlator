@@ -1,5 +1,5 @@
 import type { Entry, Item, Settings } from '../../types'
-import { timeWeightedDayValue } from '../aggregate'
+import { latestDayValue, timeWeightedDayValue } from '../aggregate'
 import { permutationsOf } from '../categories'
 import { addDays, combineDateAndTime, dayRange, timeInputValue } from '../dates'
 import { healthEntryId, healthEntryTimestamp } from './health'
@@ -238,7 +238,10 @@ function mainCell(item: Item, entries: Entry[], date: string, settings: Settings
     case 'timestamp':
       return timesCell(entries)
     case 'value': {
-      const v = timeWeightedDayValue(entries, date, settings.dayStartHour)
+      const v =
+        item.aggregation === 'latest'
+          ? latestDayValue(entries)
+          : timeWeightedDayValue(entries, date, settings.dayStartHour)
       return v === null ? '' : round6(v)
     }
   }

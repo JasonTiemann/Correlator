@@ -4,6 +4,8 @@ export type ItemSource = 'manual' | 'health'
 
 export type CorrelationRole = 'either' | 'cause' | 'effect'
 
+export type ValueAggregation = 'timeWeighted' | 'latest'
+
 /**
  * A named group of options on an item (e.g. "Amount": A lot / A little). Each
  * entry records one option per category; the first option is the default when logging.
@@ -32,6 +34,8 @@ export interface Item {
   categories: ItemCategory[]
   /** Whether this item can act as a cause, an effect, or either in correlations. */
   role: CorrelationRole
+  /** Value items only: how multiple readings in a day combine into one daily value. */
+  aggregation: ValueAggregation
 }
 
 export interface Entry {
@@ -83,5 +87,15 @@ export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
 export const ITEM_TYPE_HELP: Record<ItemType, string> = {
   boolean: 'Did it happen today, or not?',
   timestamp: 'An action you log as it happens, any number of times a day.',
-  value: 'Any number you can update through the day, e.g. weight, energy 0–100 or a percent. Days are time-weighted.',
+  value: 'Any number you can update through the day, e.g. weight, energy 0–100 or a percent.',
+}
+
+export const VALUE_AGGREGATION_LABELS: Record<ValueAggregation, string> = {
+  timeWeighted: 'Time-averaged',
+  latest: 'Most recent',
+}
+
+export const VALUE_AGGREGATION_HELP: Record<ValueAggregation, string> = {
+  timeWeighted: 'Weights each reading by how long it held through the day.',
+  latest: 'Uses only the most recent reading logged that day.',
 }

@@ -38,6 +38,7 @@ const base: Item = {
   createdAt: '2026-01-01T00:00:00.000Z',
   categories: [],
   role: 'either',
+  aggregation: 'timeWeighted',
 }
 const boolItem = base
 const timeItem: Item = { ...base, id: 'it2', name: 'Coffee', type: 'timestamp' }
@@ -255,6 +256,16 @@ describe('entries from cells', () => {
 
   it('keeps zero as a real value', () => {
     expect(roundTrip(valueItem, [entry(valueItem, '12:00', 0)])[0].value).toBe(0)
+  })
+
+  it('takes the most recent reading when aggregation is latest', () => {
+    const latestItem: Item = { ...valueItem, aggregation: 'latest' }
+    const out = roundTrip(latestItem, [
+      entry(latestItem, '15:00', 82),
+      entry(latestItem, '09:00', 40),
+    ])
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ value: 82, timestamp: at('15:00') })
   })
 
   it('keeps Google Health ids so syncing upserts, and has no last-scored cell', () => {

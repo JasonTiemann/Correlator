@@ -2,7 +2,15 @@ import { createContext, useContext } from 'react'
 import type { HistoryFill } from '../lib/google/dailySheet'
 import type { HealthScopeGroup } from '../lib/google/auth'
 import { ApiError } from '../lib/google/http'
-import type { CorrelationRole, Entry, Item, ItemCategory, ItemType, Settings } from '../types'
+import type {
+  CorrelationRole,
+  Entry,
+  Item,
+  ItemCategory,
+  ItemType,
+  Settings,
+  ValueAggregation,
+} from '../types'
 
 export type Phase = 'signed-out' | 'loading' | 'ready'
 
@@ -20,6 +28,7 @@ export interface NewItemInput {
   max: number | null
   categories: ItemCategory[]
   role?: CorrelationRole
+  aggregation?: ValueAggregation
   /** Fills the days before today with this value; without it they stay blank in the sheet. */
   history?: HistoryFill | null
 }
