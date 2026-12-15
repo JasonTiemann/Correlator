@@ -96,6 +96,14 @@ export function useApp(): AppContextValue {
   return ctx
 }
 
+/** Keeps custom (manual) items before pulled Google Health items, preserving relative order. */
+export function orderItems(items: Item[]): Item[] {
+  return [
+    ...items.filter((i) => i.source === 'manual'),
+    ...items.filter((i) => i.source !== 'manual'),
+  ]
+}
+
 /** Turns API/auth failures into something a person can act on. */
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {

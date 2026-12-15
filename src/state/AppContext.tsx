@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, type Entry, type Item, type Settings } from '../types
 import {
   AppContext,
   errorMessage,
+  orderItems,
   type AppContextValue,
   type HealthState,
   type NewEntryInput,
@@ -440,12 +441,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [setHealthMetrics],
   )
 
+  const orderedItems = useMemo(() => orderItems(items), [items])
+
   const value = useMemo<AppContextValue>(
     () => ({
       phase,
       loadingMessage,
       user,
-      items,
+      items: orderedItems,
       entries,
       settings,
       grouped,
@@ -477,7 +480,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       phase,
       loadingMessage,
       user,
-      items,
+      orderedItems,
       entries,
       settings,
       grouped,
