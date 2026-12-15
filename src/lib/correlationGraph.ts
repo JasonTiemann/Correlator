@@ -1,6 +1,6 @@
 import type { CorrelationResult, Series } from './correlation'
 
-export const GRAPH_WIDTH = 640
+export const GRAPH_WIDTH = 680
 export const GRAPH_HEIGHT = 440
 export const NODE_RADIUS = 16
 
@@ -37,12 +37,12 @@ export interface GraphLayout {
   edges: GraphEdge[]
 }
 
-function truncateLabel(label: string, max = 22): string {
+function truncateLabel(label: string, max = 18): string {
   return label.length <= max ? label : `${label.slice(0, max - 1)}…`
 }
 
 export function shortNodeLabel(label: string): string {
-  return truncateLabel(label, 22)
+  return truncateLabel(label, 18)
 }
 
 /**
@@ -72,7 +72,7 @@ export function buildGraphLayout(results: CorrelationResult[]): GraphLayout {
 
   const cx = width / 2
   const cy = height / 2
-  const rx = ordered.length === 2 ? 150 : 185
+  const rx = ordered.length === 2 ? 150 : 155
   const ry = ordered.length === 2 ? 0 : 135
   const n = ordered.length
 

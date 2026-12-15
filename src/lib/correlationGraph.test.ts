@@ -85,7 +85,7 @@ describe('buildGraphLayout', () => {
 describe('shortNodeLabel', () => {
   it('truncates long labels with an ellipsis', () => {
     expect(shortNodeLabel('Short')).toBe('Short')
-    expect(shortNodeLabel('A very long item name with categories')).toHaveLength(22)
+    expect(shortNodeLabel('A very long item name with categories')).toHaveLength(18)
     expect(shortNodeLabel('A very long item name with categories').endsWith('…')).toBe(true)
   })
 })
