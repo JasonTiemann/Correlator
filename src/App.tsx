@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BottomNav } from './components/BottomNav'
 import { CorrelationPage } from './components/CorrelationPage'
 import { HistoryPage } from './components/HistoryPage'
@@ -51,12 +51,25 @@ export default function App() {
   )
 }
 
+const PAGE_TITLES: Record<PageId, string> = {
+  correlation: 'Correlations',
+  history: 'History',
+  items: 'Items',
+  settings: 'Settings',
+}
+
 function Screens() {
   const { phase, loadingMessage } = useApp()
   const [page, setPage] = useState<PageId>('correlation')
   // Which Settings group is open; null shows the group list.
   const [section, setSection] = useState<SettingsSection | null>(null)
   const [tracking, setTracking] = useState(false)
+
+  useEffect(() => {
+    if (phase === 'signed-out') document.title = 'Sign in · Correlator'
+    else if (phase === 'loading') document.title = 'Loading · Correlator'
+    else document.title = `${PAGE_TITLES[page]} · Correlator`
+  }, [page, phase])
 
   if (phase === 'signed-out') return <SignInScreen />
 
