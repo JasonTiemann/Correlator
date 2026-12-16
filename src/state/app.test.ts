@@ -17,6 +17,7 @@ function makeItem(id: string, source: Item['source']): Item {
     categories: [],
     role: 'either',
     aggregation: 'timeWeighted',
+    schedule: {},
   }
 }
 

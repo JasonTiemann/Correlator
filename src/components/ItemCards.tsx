@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { dailyValue, formatItemValue, formatWithUnit } from '../lib/aggregate'
+import { dailyValue, formatItemValue, formatWithUnit, scheduledValueForDate } from '../lib/aggregate'
 import { formatChoices } from '../lib/categories'
 import { combineDateAndTime, formatTime, timeInputValue, todayKey } from '../lib/dates'
 import { useApp } from '../state/app'
@@ -71,12 +71,31 @@ function CardShell({ summary, children }: { summary: string; children: ReactNode
 export function BooleanCard({ item, date, entries, settings }: CardProps) {
   const { toggleBoolean } = useApp()
   const done = (dailyValue(item, entries, date, settings) ?? 0) > 0
+  const scheduled = scheduledValueForDate(item, date)
+  const overridden = scheduled !== null && entries.length > 0
   const { choices, pick, reset } = useChoices(item)
   const recorded = done ? formatChoices(item, entries[0]?.choices ?? {}) : ''
+  const summary = overridden
+    ? `Overridden: ${done ? 'Yes' : 'No'} (scheduled ${scheduled > 0 ? 'Yes' : 'No'})`
+    : scheduled !== null
+      ? `Scheduled: ${done ? 'Yes' : 'No'}`
+      : done
+        ? recorded
+          ? `Done · ${recorded}`
+          : 'Done'
+        : 'Not yet'
+  const buttonLabel = overridden
+    ? `Reset to scheduled (${scheduled > 0 ? 'Yes' : 'No'})`
+    : scheduled !== null
+      ? `Override to ${done ? 'No' : 'Yes'}`
+      : done
+        ? '✓ Happened'
+        : 'Mark as happened'
+
   return (
-    <CardShell summary={done ? (recorded ? `Done · ${recorded}` : 'Done') : 'Not yet'}>
+    <CardShell summary={summary}>
       {/* Choices are fixed once logged; untick to log again with different ones. */}
-      {!done && <ChoicePicker item={item} choices={choices} onPick={pick} />}
+      {!done && scheduled === null && <ChoicePicker item={item} choices={choices} onPick={pick} />}
       <button
         className={`toggle-btn ${done ? 'on' : ''}`}
         aria-pressed={done}
@@ -85,7 +104,7 @@ export function BooleanCard({ item, date, entries, settings }: CardProps) {
           reset()
         }}
       >
-        {done ? '✓ Happened' : 'Mark as happened'}
+        {buttonLabel}
       </button>
     </CardShell>
   )
@@ -141,6 +160,15 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
   const [error, setError] = useState<string | null>(null)
   const { choices, pick, reset } = useChoices(item)
   const latest = dailyValue(item, entries, date, settings)
+  const scheduled = scheduledValueForDate(item, date)
+  const valueSummary =
+    scheduled !== null && entries.length === 0
+      ? `Scheduled: ${formatItemValue(item, scheduled, settings.unitSystem)}`
+      : scheduled !== null && entries.length > 0
+        ? `Overridden: ${formatItemValue(item, latest, settings.unitSystem)} (scheduled ${formatItemValue(item, scheduled, settings.unitSystem)})`
+        : latest === null
+          ? 'No value'
+          : `Day: ${formatItemValue(item, latest, settings.unitSystem)}`
 
   // A fully bounded range (e.g. a 0-100 percent) is easiest to set with a slider.
   const slider =
@@ -192,11 +220,7 @@ export function ValueCard({ item, date, entries, settings }: CardProps) {
   }
 
   return (
-    <CardShell
-      summary={
-        latest === null ? 'No value' : `Day: ${formatItemValue(item, latest, settings.unitSystem)}`
-      }
-    >
+    <CardShell summary={valueSummary}>
       <ChoicePicker item={item} choices={choices} onPick={pick} />
       {slider && (
         <div className="slider-row">

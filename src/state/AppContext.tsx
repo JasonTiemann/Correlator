@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { groupEntriesByItemAndDate } from '../lib/aggregate'
+import { groupEntriesByItemAndDate, scheduledValueForDate } from '../lib/aggregate'
 import { newId, todayKey } from '../lib/dates'
 import { auth, AuthRequiredError, HEALTH_SCOPE_URLS, redirectAuthError } from '../lib/google/auth'
 import { changedEntries, getHealthIdentity, syncHealthItems } from '../lib/google/health'
@@ -224,6 +224,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         categories: input.categories,
         role: input.role ?? 'either',
         aggregation: input.type === 'value' ? (input.aggregation ?? 'timeWeighted') : 'timeWeighted',
+        schedule: input.type === 'timestamp' ? {} : (input.schedule ?? {}),
       }
       const history = input.type === 'timestamp' ? null : (input.history ?? null)
       itemsRef.current = [...itemsRef.current, item]
@@ -313,7 +314,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (existing.length > 0) {
         await deleteEntries(existing.map((e) => e.id))
       } else {
-        await addEntry({ itemId, date, timestamp: entryTimestampFor(date), value: 1, choices })
+        const item = itemsRef.current.find((i) => i.id === itemId)
+        const sched = item ? scheduledValueForDate(item, date) : null
+        await addEntry({
+          itemId,
+          date,
+          timestamp: entryTimestampFor(date),
+          value: sched !== null && sched > 0 ? 0 : 1,
+          choices,
+        })
       }
     },
     [addEntry, deleteEntries],
@@ -418,6 +427,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             categories: [],
             role: 'either',
             aggregation: 'timeWeighted',
+            schedule: {},
           })
         }
       }

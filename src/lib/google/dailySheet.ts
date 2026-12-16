@@ -234,7 +234,7 @@ function mainCell(item: Item, entries: Entry[], date: string, settings: Settings
   if (entries.length === 0) return ''
   switch (item.type) {
     case 'boolean':
-      return 1
+      return entries.some((e) => (e.value ?? 1) > 0) ? 1 : 0
     case 'timestamp':
       return timesCell(entries)
     case 'value': {
@@ -300,9 +300,13 @@ function buildEntries(
   const base = { itemId: item.id, date, choices }
   switch (item.type) {
     case 'boolean':
-      return isYes(main)
-        ? [{ ...base, id: `${idBase}:0`, timestamp: healthEntryTimestamp(date), value: 1 }]
-        : []
+      if (isYes(main)) {
+        return [{ ...base, id: `${idBase}:0`, timestamp: healthEntryTimestamp(date), value: 1 }]
+      }
+      if (toNumber(main) === 0) {
+        return [{ ...base, id: `${idBase}:0`, timestamp: healthEntryTimestamp(date), value: 0 }]
+      }
+      return []
     case 'timestamp':
       return parseTimes(main).map((t, i) => ({
         ...base,

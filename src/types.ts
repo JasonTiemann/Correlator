@@ -8,6 +8,9 @@ export type ValueAggregation = 'timeWeighted' | 'latest'
 
 export type UnitSystem = 'metric' | 'imperial'
 
+/** Weekday index (0 = Sun .. 6 = Sat) -> scheduled daily value (boolean: 1/0, value: number). */
+export type ItemSchedule = Partial<Record<number, number>>
+
 /**
  * A named group of options on an item (e.g. "Amount": A lot / A little). Each
  * entry records one option per category; the first option is the default when logging.
@@ -38,6 +41,8 @@ export interface Item {
   role: CorrelationRole
   /** Value items only: how multiple readings in a day combine into one daily value. */
   aggregation: ValueAggregation
+  /** Optional per-weekday scheduled values (boolean: 1/0, value: number), overridable per day. */
+  schedule: ItemSchedule
 }
 
 export interface Entry {

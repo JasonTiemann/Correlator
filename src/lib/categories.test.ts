@@ -37,6 +37,7 @@ const eating: Item = {
   categories,
   role: 'either',
   aggregation: 'timeWeighted',
+  schedule: {},
 }
 
 const day = '2026-03-10'

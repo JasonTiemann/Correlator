@@ -22,6 +22,7 @@ const item: Item = {
   categories: [],
   role: 'either',
   aggregation: 'timeWeighted',
+  schedule: {},
 }
 
 describe('item rows', () => {
@@ -95,6 +96,18 @@ describe('item rows', () => {
 
     const legacy = itemToRow(latestItem).slice(0, 12)
     expect(rowToItem(legacy)?.aggregation).toBe('timeWeighted')
+  })
+
+  it('round-trips schedule and defaults legacy or damaged cells to empty', () => {
+    const work: Item = { ...item, schedule: { 1: 1, 2: 1, 6: 0 } }
+    expect(rowToItem(itemToRow(work))?.schedule).toEqual({ 1: 1, 2: 1, 6: 0 })
+
+    const legacy = itemToRow(work).slice(0, 13)
+    expect(rowToItem(legacy)?.schedule).toEqual({})
+
+    const bad = itemToRow(work)
+    bad[13] = '{not json'
+    expect(rowToItem(bad)?.schedule).toEqual({})
   })
 })
 

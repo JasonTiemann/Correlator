@@ -15,6 +15,7 @@ const makeItem = (overrides: Partial<Item> & { id: string; name: string }): Item
   categories: [],
   role: 'either',
   aggregation: 'timeWeighted',
+  schedule: {},
   ...overrides,
 })
 

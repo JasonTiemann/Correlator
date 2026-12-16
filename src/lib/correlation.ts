@@ -1,6 +1,6 @@
-import { dailyValue, groupEntriesByItemAndDate } from './aggregate'
+import { dailyValue, groupEntriesByItemAndDate, hasSchedule } from './aggregate'
 import { breakdownLabel, breakdownsOf, filterByBreakdown, type Breakdown } from './categories'
-import { addDays, dayRange } from './dates'
+import { addDays, dateKey, dayRange, todayKey } from './dates'
 import type { CorrelationRole, Entry, Item, ItemSource, Settings } from '../types'
 
 export const MIN_CORRELATION_DAYS = 7
@@ -176,18 +176,26 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
   for (const item of items) {
     if (!item.enabled) continue
     const byDate = grouped.get(item.id)
-    if (!byDate || byDate.size === 0) continue
+    const scheduled = hasSchedule(item)
+    if ((!byDate || byDate.size === 0) && !scheduled) continue
 
-    const dates = [...byDate.keys()].sort()
-    const firstDate = dates[0]
-    const lastDate = dates[dates.length - 1]
+    const dates = byDate ? [...byDate.keys()].sort() : []
+    let firstDate = dates[0] ?? ''
+    let lastDate = dates[dates.length - 1] ?? ''
+    if (scheduled) {
+      const createdTs = Date.parse(item.createdAt)
+      const start = Number.isFinite(createdTs) ? dateKey(new Date(createdTs)) : todayKey()
+      const today = todayKey()
+      firstDate = firstDate ? (start < firstDate ? start : firstDate) : start
+      lastDate = lastDate ? (today > lastDate ? today : lastDate) : today
+    }
     const span = dayRange(firstDate, lastDate)
 
     const buildMap = (breakdown: Breakdown | null): Map<string, number> => {
       const map = new Map<string, number>()
       for (const date of span) {
-        const es = filterByBreakdown(byDate.get(date) ?? [], breakdown)
-        const v = dailyValue(item, es, date, settings)
+        const es = filterByBreakdown(byDate?.get(date) ?? [], breakdown)
+        const v = dailyValue(item, es, date, settings, breakdown === null)
         if (v !== null) map.set(date, v)
       }
       return map

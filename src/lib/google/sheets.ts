@@ -3,6 +3,7 @@ import type {
   DisallowedCorrelation,
   Entry,
   Item,
+  ItemSchedule,
   ItemSource,
   ItemType,
   Settings,
@@ -50,6 +51,7 @@ export const ITEM_HEADERS = [
   'categories',
   'role',
   'aggregation',
+  'schedule',
 ] as const
 export const SETTINGS_HEADERS = ['key', 'value'] as const
 
@@ -86,6 +88,32 @@ const bool = (c: Cell): boolean => {
 
 const ITEM_TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
 
+function serializeSchedule(s: ItemSchedule): string {
+  const clean: Record<string, number> = {}
+  for (let d = 0; d <= 6; d++) {
+    const v = s[d]
+    if (typeof v === 'number' && Number.isFinite(v)) clean[String(d)] = v
+  }
+  return Object.keys(clean).length === 0 ? '' : JSON.stringify(clean)
+}
+
+function parseSchedule(cell: Cell): ItemSchedule {
+  const raw = str(cell).trim()
+  if (!raw) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: ItemSchedule = {}
+    for (let d = 0; d <= 6; d++) {
+      const v = (parsed as Record<string, unknown>)[String(d)]
+      if (typeof v === 'number' && Number.isFinite(v)) out[d] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
 export function itemToRow(i: Item): Row {
   return [
     i.id,
@@ -101,6 +129,7 @@ export function itemToRow(i: Item): Row {
     serializeCategories(i.categories),
     i.role,
     i.aggregation,
+    serializeSchedule(i.schedule),
   ]
 }
 
@@ -130,6 +159,7 @@ export function rowToItem(r: Row): Item | null {
     categories: parseCategories(r[10]),
     role,
     aggregation,
+    schedule: parseSchedule(r[13]),
   }
 }
 

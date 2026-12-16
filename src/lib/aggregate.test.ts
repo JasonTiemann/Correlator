@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Item } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
-import { dailyValue, formatItemValue, latestDayValue, timeWeightedDayValue } from './aggregate'
+import {
+  dailyValue,
+  formatItemValue,
+  hasSchedule,
+  latestDayValue,
+  scheduledValueForDate,
+  timeWeightedDayValue,
+} from './aggregate'
 
 const day = '2026-03-10'
 const at = (h: number, m = 0) => new Date(2026, 2, 10, h, m, 0, 0).toISOString()
@@ -110,6 +117,7 @@ const baseItem: Item = {
   categories: [],
   role: 'either',
   aggregation: 'timeWeighted',
+  schedule: {},
 }
 
 const entry = (over: Partial<Entry>): Entry => ({
@@ -158,6 +166,22 @@ describe('dailyValue', () => {
     ]
     expect(dailyValue(latestItem, es, day, DEFAULT_SETTINGS)).toBe(50)
     expect(dailyValue(latestItem, [], day, DEFAULT_SETTINGS)).toBeNull()
+  })
+
+  it('uses weekday schedule when no entries exist and lets entries override it', () => {
+    // 2026-03-10 is a Tuesday (day 2), 2026-03-14 is a Saturday (day 6).
+    const workBool: Item = { ...baseItem, type: 'boolean', schedule: { 2: 1, 6: 0 } }
+    expect(hasSchedule(workBool)).toBe(true)
+    expect(scheduledValueForDate(workBool, '2026-03-10')).toBe(1)
+    expect(scheduledValueForDate(workBool, '2026-03-14')).toBe(0)
+    expect(dailyValue(workBool, [], '2026-03-10', DEFAULT_SETTINGS)).toBe(1)
+    expect(dailyValue(workBool, [entry({ value: 0 })], '2026-03-10', DEFAULT_SETTINGS)).toBe(0)
+    expect(dailyValue(workBool, [], '2026-03-10', DEFAULT_SETTINGS, false)).toBe(0)
+
+    const workHours: Item = { ...baseItem, type: 'value', schedule: { 2: 8 } }
+    expect(dailyValue(workHours, [], '2026-03-10', DEFAULT_SETTINGS)).toBe(8)
+    expect(dailyValue(workHours, [entry({ value: 4 })], '2026-03-10', DEFAULT_SETTINGS)).toBe(4)
+    expect(dailyValue(workHours, [], '2026-03-14', DEFAULT_SETTINGS)).toBeNull()
   })
 })
 

@@ -7,6 +7,7 @@ import type {
   Entry,
   Item,
   ItemCategory,
+  ItemSchedule,
   ItemType,
   Settings,
   ValueAggregation,
@@ -29,6 +30,7 @@ export interface NewItemInput {
   categories: ItemCategory[]
   role?: CorrelationRole
   aggregation?: ValueAggregation
+  schedule?: ItemSchedule
   /** Fills the days before today with this value; without it they stay blank in the sheet. */
   history?: HistoryFill | null
 }

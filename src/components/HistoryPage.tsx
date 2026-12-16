@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react'
-import { dailyValue, formatItemValue, formatNumber, formatWithUnit } from '../lib/aggregate'
+import {
+  dailyValue,
+  formatItemValue,
+  formatNumber,
+  formatWithUnit,
+  scheduledValueForDate,
+} from '../lib/aggregate'
 import {
   breakdownLabel,
   breakdownsOf,
@@ -129,7 +135,7 @@ function buildPoints(
   return days.map((date) => {
     const es = filterByBreakdown(byDate?.get(date) ?? [], breakdown)
     // Untracked days are gaps, except booleans/counters where "nothing" is a real zero.
-    const raw = dailyValue(item, es, date, settings)
+    const raw = dailyValue(item, es, date, settings, breakdown === null)
     const value =
       raw !== null && item.type === 'value'
         ? displayItemValue(item, raw, settings.unitSystem).value
@@ -153,10 +159,18 @@ function TodayView() {
   const today = todayKey()
 
   const logged = items
-    .map((item) => ({ item, entries: grouped.get(item.id)?.get(today) ?? [] }))
-    .filter((row) => row.entries.length > 0)
+    .map((item) => ({
+      item,
+      entries: grouped.get(item.id)?.get(today) ?? [],
+      scheduled: item.enabled ? scheduledValueForDate(item, today) : null,
+    }))
+    .filter((row) => row.entries.length > 0 || row.scheduled !== null)
   const notYet = items.filter(
-    (i) => i.enabled && i.source === 'manual' && !(grouped.get(i.id)?.get(today)?.length ?? 0),
+    (i) =>
+      i.enabled &&
+      i.source === 'manual' &&
+      !(grouped.get(i.id)?.get(today)?.length ?? 0) &&
+      scheduledValueForDate(i, today) === null,
   )
 
   return (
@@ -176,7 +190,7 @@ function TodayView() {
         </div>
       ) : (
         <ul className="stack plain-list">
-          {logged.map(({ item, entries }) => {
+          {logged.map(({ item, entries, scheduled }) => {
             const sorted = [...entries].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
             return (
               <li key={item.id} className="card stack-sm">
@@ -184,6 +198,11 @@ function TodayView() {
                   <h3>
                     {item.name}
                     {item.source === 'health' && <span className="badge health">Google Health</span>}
+                    {scheduled !== null && (
+                      <span className="badge">
+                        {entries.length > 0 ? 'Overridden' : 'Scheduled'}
+                      </span>
+                    )}
                   </h3>
                   <strong className="item-summary">
                     {formatItemValue(item, dailyValue(item, entries, today, settings), settings.unitSystem)}

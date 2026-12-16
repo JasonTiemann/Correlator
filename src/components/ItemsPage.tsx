@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { formatScheduleSummary } from '../lib/aggregate'
 import { cleanCategories } from '../lib/categories'
 import { addDays, todayKey } from '../lib/dates'
 import { MAX_HISTORY_DAYS, type HistoryFill } from '../lib/google/dailySheet'
@@ -13,10 +14,12 @@ import {
   type CorrelationRole,
   type Item,
   type ItemCategory,
+  type ItemSchedule,
   type ItemType,
   type ValueAggregation,
 } from '../types'
 import { CategoriesEditor } from './CategoriesEditor'
+import { ScheduleEditor } from './ScheduleEditor'
 
 const TYPES: ItemType[] = ['boolean', 'timestamp', 'value']
 const ROLES: CorrelationRole[] = ['either', 'cause', 'effect']
@@ -92,6 +95,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
   const [min, setMin] = useState('')
   const [max, setMax] = useState('')
   const [aggregation, setAggregation] = useState<ValueAggregation>('timeWeighted')
+  const [schedule, setSchedule] = useState<ItemSchedule>({})
   const [categories, setCategories] = useState<ItemCategory[]>([])
   const [role, setRole] = useState<CorrelationRole>('either')
   const earliest = addDays(todayKey(), -MAX_HISTORY_DAYS)
@@ -154,6 +158,7 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
       categories: cleaned.categories,
       role,
       aggregation: type === 'value' ? aggregation : 'timeWeighted',
+      schedule: type === 'timestamp' ? {} : schedule,
       history,
     })
     close()
@@ -257,6 +262,15 @@ function NewItemModal({ onClose }: { onClose: () => void }) {
 
         <CategoriesEditor value={categories} onChange={setCategories} />
 
+        <ScheduleEditor
+          type={type}
+          unit={unit}
+          min={parseBound(min) === 'invalid' ? null : (parseBound(min) as number | null)}
+          max={parseBound(max) === 'invalid' ? null : (parseBound(max) as number | null)}
+          value={schedule}
+          onChange={setSchedule}
+        />
+
         <RolePicker value={role} onChange={setRole} />
 
         {type !== 'timestamp' && (
@@ -327,6 +341,7 @@ function ItemRow({ item }: { item: Item }) {
   const [min, setMin] = useState(item.min?.toString() ?? '')
   const [max, setMax] = useState(item.max?.toString() ?? '')
   const [aggregation, setAggregation] = useState<ValueAggregation>(item.aggregation)
+  const [schedule, setSchedule] = useState<ItemSchedule>(item.schedule)
   const [categories, setCategories] = useState<ItemCategory[]>(item.categories)
   const [role, setRole] = useState<CorrelationRole>(item.role)
   const [error, setError] = useState<string | null>(null)
@@ -360,6 +375,7 @@ function ItemRow({ item }: { item: Item }) {
       categories: nextCategories,
       role,
       aggregation: item.type === 'value' && item.source === 'manual' ? aggregation : item.aggregation,
+      schedule: item.source === 'manual' && item.type !== 'timestamp' ? schedule : item.schedule,
     })
     setEditing(false)
   }
@@ -417,6 +433,14 @@ function ItemRow({ item }: { item: Item }) {
                 Past entries keep the options they were logged with. Renaming one starts a new
                 option from now on.
               </p>
+              <ScheduleEditor
+                type={item.type}
+                unit={unit}
+                min={parseBound(min) === 'invalid' ? null : (parseBound(min) as number | null)}
+                max={parseBound(max) === 'invalid' ? null : (parseBound(max) as number | null)}
+                value={schedule}
+                onChange={setSchedule}
+              />
             </>
           )}
           <RolePicker value={role} onChange={setRole} />
@@ -434,6 +458,7 @@ function ItemRow({ item }: { item: Item }) {
                 setCategories(item.categories)
                 setRole(item.role)
                 setAggregation(item.aggregation)
+                setSchedule(item.schedule)
               }}
             >
               Cancel
@@ -461,6 +486,11 @@ function ItemRow({ item }: { item: Item }) {
                 )}
                 {item.type === 'value' && item.aggregation === 'latest' && (
                   <span className="badge">{VALUE_AGGREGATION_LABELS.latest}</span>
+                )}
+                {formatScheduleSummary(item.type, item.schedule, item.unit) && (
+                  <span className="badge">
+                    {formatScheduleSummary(item.type, item.schedule, item.unit)}
+                  </span>
                 )}
                 {item.unit && <span> · {displayItemUnit(item, settings.unitSystem)}</span>}
                 {(item.min !== null || item.max !== null) && (

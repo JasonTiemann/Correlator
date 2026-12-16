@@ -39,6 +39,7 @@ const base: Item = {
   categories: [],
   role: 'either',
   aggregation: 'timeWeighted',
+  schedule: {},
 }
 const boolItem = base
 const timeItem: Item = { ...base, id: 'it2', name: 'Coffee', type: 'timestamp' }
@@ -308,7 +309,10 @@ describe('entries from cells', () => {
     expect(parseTimes('8:15 PM, 7:05 AM;bad')).toEqual(['20:15', '07:05'])
     expect(parseTimes('')).toEqual([])
     expect(entriesFromDay(boolItem, DAY, new Map<string, Cell>([['it1', true]]))).toHaveLength(1)
-    expect(entriesFromDay(boolItem, DAY, new Map<string, Cell>([['it1', 0]]))).toHaveLength(0)
+    expect(entriesFromDay(boolItem, DAY, new Map<string, Cell>([['it1', '']]))).toHaveLength(0)
+    expect(entriesFromDay(boolItem, DAY, new Map<string, Cell>([['it1', 0]]))).toMatchObject([
+      { value: 0 },
+    ])
   })
 })
 

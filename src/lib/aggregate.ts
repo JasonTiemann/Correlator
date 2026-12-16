@@ -1,5 +1,5 @@
 import type { Entry, Item, Settings, UnitSystem } from '../types'
-import { dayStartAt } from './dates'
+import { dayStartAt, parseDateKey } from './dates'
 import { displayItemValue } from './units'
 
 const HOUR_MS = 3_600_000
@@ -58,22 +58,76 @@ export function latestDayValue(entries: Pick<Entry, 'timestamp' | 'value'>[]): n
   return bestValue
 }
 
+export function hasSchedule(item: Pick<Item, 'type' | 'source' | 'schedule'>): boolean {
+  if (item.source !== 'manual' || item.type === 'timestamp') return false
+  return Object.values(item.schedule).some((v) => typeof v === 'number' && Number.isFinite(v))
+}
+
+export function formatScheduleSummary(
+  type: Item['type'],
+  schedule: Item['schedule'],
+  unit = '',
+): string {
+  const labels: Record<number, string> = {
+    1: 'Mon',
+    2: 'Tue',
+    3: 'Wed',
+    4: 'Thu',
+    5: 'Fri',
+    6: 'Sat',
+    0: 'Sun',
+  }
+  const order = [1, 2, 3, 4, 5, 6, 0]
+  const active = order.filter((day) => typeof schedule[day] === 'number')
+  if (active.length === 0) return ''
+  if (type === 'boolean') {
+    const yes = active.filter((day) => schedule[day] === 1).map((day) => labels[day])
+    if (
+      yes.length === 5 &&
+      schedule[6] === 0 &&
+      schedule[0] === 0 &&
+      yes.join(',') === 'Mon,Tue,Wed,Thu,Fri'
+    ) {
+      return 'Mon–Fri'
+    }
+    return yes.length > 0 ? yes.join(', ') : 'Scheduled'
+  }
+  return unit ? `${active.length}d scheduled (${unit})` : `${active.length}d scheduled`
+}
+
+/** Scheduled value for `date`'s weekday (0..6), or null when that day is unscheduled. */
+export function scheduledValueForDate(
+  item: Pick<Item, 'type' | 'source' | 'schedule'>,
+  date: string,
+): number | null {
+  if (item.source !== 'manual' || item.type === 'timestamp') return null
+  const day = parseDateKey(date).getDay()
+  const v = item.schedule[day]
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
 /** The single number that represents an item on a given day, or null if untracked. */
 export function dailyValue(
   item: Item,
   dayEntries: Entry[],
   date: string,
   settings: Settings,
+  applySchedule = true,
 ): number | null {
   switch (item.type) {
     case 'boolean':
-      return dayEntries.length > 0 ? 1 : 0
+      if (dayEntries.length > 0) return dayEntries.some((e) => (e.value ?? 1) > 0) ? 1 : 0
+      return applySchedule ? (scheduledValueForDate(item, date) ?? 0) : 0
     case 'timestamp':
       return dayEntries.length
-    case 'value':
-      return item.aggregation === 'latest'
-        ? latestDayValue(dayEntries)
-        : timeWeightedDayValue(dayEntries, date, settings.dayStartHour)
+    case 'value': {
+      const v =
+        item.aggregation === 'latest'
+          ? latestDayValue(dayEntries)
+          : timeWeightedDayValue(dayEntries, date, settings.dayStartHour)
+      if (v !== null) return v
+      return applySchedule ? scheduledValueForDate(item, date) : null
+    }
   }
 }
 
