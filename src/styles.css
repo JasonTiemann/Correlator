@@ -443,7 +443,7 @@ code {
     background var(--duration-fast) var(--ease-out);
 }
 .nav-tab.active .nav-icon {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .nav-tab:active .nav-icon {
   transform: scale(0.9);
