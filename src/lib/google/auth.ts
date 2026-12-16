@@ -89,6 +89,8 @@ const HINT_KEY = 'correlator.loginHint'
 const TOKENS_KEY = 'correlator.tokens'
 /** Set while the user is signed in; lets us silently restore the session after a refresh. */
 const SESSION_KEY = 'correlator.hasSession'
+const HEALTH_SESSION_KEY = 'correlator.hasHealthSession'
+const HEALTH_SCOPES_KEY = 'correlator.healthScopes'
 
 type Prompt = '' | 'none' | 'consent' | 'select_account'
 
@@ -250,6 +252,24 @@ class Authenticator {
     return localStorage.getItem(SESSION_KEY) === '1'
   }
 
+  private hasHealthSession(): boolean {
+    return localStorage.getItem(HEALTH_SESSION_KEY) === '1'
+  }
+
+  private storedHealthScopes(): string[] | undefined {
+    try {
+      const raw = localStorage.getItem(HEALTH_SCOPES_KEY)
+      if (!raw) return undefined
+      const parsed: unknown = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.every((s) => typeof s === 'string') && parsed.length > 0) {
+        return parsed
+      }
+    } catch {
+      /* ignore */
+    }
+    return undefined
+  }
+
   getToken(service: AuthService): TokenState | null {
     return this.tokens[service]
   }
@@ -281,12 +301,20 @@ class Authenticator {
     return p
   }
 
-  /** Re-attaches a previously connected Google Health grant (server sessions only). */
+  /** Re-attaches a previously connected Google Health grant (server or silent GIS). */
   async restoreHealth(): Promise<boolean> {
     if (this.isSignedIn('health')) return true
-    if (!(await detectBackend())) return false
+    if (await detectBackend()) {
+      try {
+        return (await this.refreshViaBackend('health')) !== null
+      } catch {
+        return false
+      }
+    }
+    if (!this.hasHealthSession()) return false
     try {
-      return (await this.refreshViaBackend('health')) !== null
+      await this.signIn('health', { prompt: 'none', scopes: this.storedHealthScopes() })
+      return true
     } catch {
       return false
     }
@@ -295,6 +323,12 @@ class Authenticator {
   private setToken(service: AuthService, state: TokenState) {
     this.tokens[service] = state
     if (service === 'core') localStorage.setItem(SESSION_KEY, '1')
+    if (service === 'health') {
+      localStorage.setItem(HEALTH_SESSION_KEY, '1')
+      if (state.scopes.length > 0) {
+        localStorage.setItem(HEALTH_SCOPES_KEY, JSON.stringify(state.scopes))
+      }
+    }
     this.persistTokens()
     this.emit()
   }
@@ -397,9 +431,15 @@ class Authenticator {
   async getAccessToken(service: AuthService): Promise<string> {
     const t = this.tokens[service]
     if (t && t.expiresAt - Date.now() > 60_000) return t.accessToken
-    if (!t) throw new AuthRequiredError(service)
+    if (!t && !(service === 'health' && this.hasHealthSession())) {
+      throw new AuthRequiredError(service)
+    }
     try {
-      return (await this.signIn(service, { prompt: 'none' })).accessToken
+      const opts =
+        service === 'health'
+          ? { prompt: 'none' as const, scopes: this.storedHealthScopes() }
+          : { prompt: 'none' as const }
+      return (await this.signIn(service, opts)).accessToken
     } catch {
       this.tokens[service] = null
       this.persistTokens()
@@ -427,6 +467,8 @@ class Authenticator {
     this.tokens = { core: null, health: null }
     localStorage.removeItem(HINT_KEY)
     localStorage.removeItem(SESSION_KEY)
+    localStorage.removeItem(HEALTH_SESSION_KEY)
+    localStorage.removeItem(HEALTH_SCOPES_KEY)
     localStorage.removeItem(TOKENS_KEY)
     this.forgetOnServer()
     this.emit()
@@ -435,6 +477,8 @@ class Authenticator {
   /** Stops using the health grant in this session. */
   disconnectHealth() {
     this.tokens.health = null
+    localStorage.removeItem(HEALTH_SESSION_KEY)
+    localStorage.removeItem(HEALTH_SCOPES_KEY)
     this.persistTokens()
     this.forgetOnServer('health')
     this.emit()

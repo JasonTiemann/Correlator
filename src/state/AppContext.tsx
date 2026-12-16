@@ -78,7 +78,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const update = () =>
       setHealth((h) => ({
         ...h,
-        connected: h.connected && auth.isSignedIn('health'),
+        connected: auth.isSignedIn('health'),
         granted: auth.grantedHealthGroups(),
       }))
     return auth.subscribe(update)
