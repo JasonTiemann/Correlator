@@ -75,38 +75,59 @@ interface DailyRollUpResponse {
   nextPageToken?: string
 }
 
+async function fetchDailyRollupPoints(
+  dataType: string,
+  maxRangeDays: number,
+  from: string,
+  to: string,
+): Promise<Json[]> {
+  const points: Json[] = []
+  for (const chunk of chunkRange(from, to, maxRangeDays)) {
+    let pageToken: string | undefined
+    do {
+      const res: DailyRollUpResponse = await apiFetch<DailyRollUpResponse>(
+        'health',
+        `${HEALTH}/users/me/dataTypes/${dataType}/dataPoints:dailyRollUp`,
+        {
+          body: {
+            range: { start: civilDateTime(chunk.start), end: civilDateTime(chunk.end) },
+            windowSizeDays: 1,
+            pageSize: maxRangeDays <= 14 ? 14 : 90,
+            ...(pageToken ? { pageToken } : {}),
+          },
+        },
+      )
+      points.push(...(res.rollupDataPoints ?? []))
+      pageToken = res.nextPageToken || undefined
+    } while (pageToken)
+  }
+  return points
+}
+
+function extractRollupDays(metric: HealthMetric, points: Json[]): DayValue[] {
+  const out: DayValue[] = []
+  for (const point of points) {
+    const date = civilToKey(point.civilStartTime)
+    const value = metric.extract(point)
+    if (date && value !== undefined) {
+      out.push({ date, value: roundTo(value, metric.decimals) })
+    }
+  }
+  return out
+}
+
 async function fetchDailyRollup(
   metric: HealthMetric,
   from: string,
   to: string,
 ): Promise<DayValue[]> {
-  const out: DayValue[] = []
-  for (const chunk of chunkRange(from, to, metric.maxRangeDays)) {
-    let pageToken: string | undefined
-    do {
-      const res: DailyRollUpResponse = await apiFetch<DailyRollUpResponse>(
-        'health',
-        `${HEALTH}/users/me/dataTypes/${metric.key}/dataPoints:dailyRollUp`,
-        {
-          body: {
-            range: { start: civilDateTime(chunk.start), end: civilDateTime(chunk.end) },
-            windowSizeDays: 1,
-            pageSize: metric.maxRangeDays <= 14 ? 14 : 90,
-            ...(pageToken ? { pageToken } : {}),
-          },
-        },
-      )
-      for (const point of res.rollupDataPoints ?? []) {
-        const date = civilToKey(point.civilStartTime)
-        const value = metric.extract(point)
-        if (date && value !== undefined) {
-          out.push({ date, value: roundTo(value, metric.decimals) })
-        }
-      }
-      pageToken = res.nextPageToken || undefined
-    } while (pageToken)
-  }
-  return out
+  const points = await fetchDailyRollupPoints(
+    metric.dataType ?? metric.key,
+    metric.maxRangeDays,
+    from,
+    to,
+  )
+  return extractRollupDays(metric, points)
 }
 
 /** The calendar day a sleep session belongs to: the day the user woke up. */
@@ -237,6 +258,8 @@ export async function syncHealthItems(items: Item[], days: number): Promise<Sync
   const targets = items.filter((i) => i.source === 'health' && i.enabled)
   const errors: Record<string, string> = {}
   const entries: Entry[] = []
+  // Multiple metrics (e.g. calories, protein, fat) can share one dailyRollUp endpoint.
+  const rollupCache = new Map<string, Promise<Json[]>>()
 
   await mapWithConcurrency(targets, 3, async (item) => {
     const metric = HEALTH_METRICS_BY_KEY[item.healthKey]
@@ -245,7 +268,19 @@ export async function syncHealthItems(items: Item[], days: number): Promise<Sync
       return
     }
     try {
-      const values = await fetchMetricDays(metric, from, to)
+      let values: DayValue[]
+      if (metric.mode === 'sleep') {
+        values = await fetchMetricDays(metric, from, to)
+      } else {
+        const dataType = metric.dataType ?? metric.key
+        const cacheKey = `${dataType}:${metric.maxRangeDays}`
+        let pending = rollupCache.get(cacheKey)
+        if (!pending) {
+          pending = fetchDailyRollupPoints(dataType, metric.maxRangeDays, from, to)
+          rollupCache.set(cacheKey, pending)
+        }
+        values = extractRollupDays(metric, await pending)
+      }
       entries.push(...toHealthEntries(item, values))
     } catch (err) {
       // An expired/missing sign-in affects every metric; surface it once.

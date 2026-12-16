@@ -74,8 +74,32 @@ describe('metric extractors', () => {
     expect(run('weight', { weight: { weightGramsAvg: 72500 } })).toBeCloseTo(72.5)
   })
 
-  it('reads nested nutrition energy', () => {
-    expect(run('nutrition-log', { nutritionLog: { energy: { kcalSum: 1380 } } })).toBe(1380)
+  it('reads nested nutrition energy and macro/micronutrients', () => {
+    const point = {
+      nutritionLog: {
+        energy: { kcalSum: 1380 },
+        totalFat: { gramsSum: 45.2 },
+        totalCarbohydrate: { gramsSum: 150 },
+        nutrients: [
+          { nutrient: 'PROTEIN', quantity: { gramsSum: 92.5 } },
+          { nutrient: 'DIETARY_FIBER', quantity: { gramsSum: 24 } },
+          { nutrient: 'SUGAR', quantity: { gramsSum: 30.1 } },
+          { nutrient: 'SATURATED_FAT', quantity: { gramsSum: 12.3 } },
+          { nutrient: 'SODIUM', quantity: { gramsSum: 1.85 } },
+          { nutrient: 'CHOLESTEROL', quantity: { gramsSum: 0.21 } },
+        ],
+      },
+    }
+    expect(run('nutrition-log', point)).toBe(1380)
+    expect(run('nutrition-fat', point)).toBe(45.2)
+    expect(run('nutrition-carbs', point)).toBe(150)
+    expect(run('nutrition-protein', point)).toBe(92.5)
+    expect(run('nutrition-fiber', point)).toBe(24)
+    expect(run('nutrition-sugar', point)).toBe(30.1)
+    expect(run('nutrition-saturated-fat', point)).toBe(12.3)
+    expect(run('nutrition-sodium', point)).toBe(1850)
+    expect(run('nutrition-cholesterol', point)).toBe(210)
+    expect(run('nutrition-protein', {})).toBeUndefined()
   })
 
   it('sums active zone minutes across zones', () => {

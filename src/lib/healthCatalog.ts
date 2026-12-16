@@ -11,8 +11,10 @@ import type { HealthScopeGroup } from './google/auth'
 export type HealthMetricMode = 'rollup' | 'sleep'
 
 export interface HealthMetric {
-  /** Google Health data type id used in URLs, e.g. "steps" or "active-minutes". */
+  /** Unique metric key stored on Item.healthKey (and default Google Health dataType id). */
   key: string
+  /** Google Health data type id when multiple metrics share one endpoint (e.g. "nutrition-log"). */
+  dataType?: string
   label: string
   description: string
   unit: string
@@ -74,6 +76,21 @@ const sedentaryMinutes = (point: Json): number | undefined => {
   const s = durationSeconds(at(point, ['sedentaryPeriod', 'durationSum']))
   return s === undefined ? undefined : s / 60
 }
+
+/** Reads a specific nutrient from `nutritionLog.nutrients[]` (gramsSum, scaled). */
+const nutrient =
+  (name: string, scale = 1) =>
+  (point: Json): number | undefined => {
+    const list = at(point, ['nutritionLog', 'nutrients'])
+    if (!Array.isArray(list)) return undefined
+    for (const item of list) {
+      if (item && typeof item === 'object' && (item as Json).nutrient === name) {
+        const g = toNumber(at(item, ['quantity', 'gramsSum']))
+        return g === undefined ? undefined : g * scale
+      }
+    }
+    return undefined
+  }
 
 const rollup = (
   m: Omit<HealthMetric, 'mode' | 'maxRangeDays'> & { maxRangeDays?: number },
@@ -235,6 +252,86 @@ export const HEALTH_METRICS: HealthMetric[] = [
     scope: 'nutrition',
     decimals: 0,
     extract: field(['nutritionLog', 'energy', 'kcalSum']),
+  }),
+  rollup({
+    key: 'nutrition-protein',
+    dataType: 'nutrition-log',
+    label: 'Protein',
+    description: 'Protein from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: nutrient('PROTEIN'),
+  }),
+  rollup({
+    key: 'nutrition-fat',
+    dataType: 'nutrition-log',
+    label: 'Total fat',
+    description: 'Total fat from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: field(['nutritionLog', 'totalFat', 'gramsSum']),
+  }),
+  rollup({
+    key: 'nutrition-carbs',
+    dataType: 'nutrition-log',
+    label: 'Carbohydrates',
+    description: 'Total carbohydrates from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: field(['nutritionLog', 'totalCarbohydrate', 'gramsSum']),
+  }),
+  rollup({
+    key: 'nutrition-fiber',
+    dataType: 'nutrition-log',
+    label: 'Dietary fiber',
+    description: 'Fiber from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: nutrient('DIETARY_FIBER'),
+  }),
+  rollup({
+    key: 'nutrition-sugar',
+    dataType: 'nutrition-log',
+    label: 'Sugar',
+    description: 'Sugar from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: nutrient('SUGAR'),
+  }),
+  rollup({
+    key: 'nutrition-saturated-fat',
+    dataType: 'nutrition-log',
+    label: 'Saturated fat',
+    description: 'Saturated fat from logged food',
+    unit: 'g',
+    scope: 'nutrition',
+    decimals: 1,
+    extract: nutrient('SATURATED_FAT'),
+  }),
+  rollup({
+    key: 'nutrition-sodium',
+    dataType: 'nutrition-log',
+    label: 'Sodium',
+    description: 'Sodium from logged food',
+    unit: 'mg',
+    scope: 'nutrition',
+    decimals: 0,
+    extract: nutrient('SODIUM', 1000),
+  }),
+  rollup({
+    key: 'nutrition-cholesterol',
+    dataType: 'nutrition-log',
+    label: 'Cholesterol',
+    description: 'Cholesterol from logged food',
+    unit: 'mg',
+    scope: 'nutrition',
+    decimals: 0,
+    extract: nutrient('CHOLESTEROL', 1000),
   }),
   {
     key: 'sleep',
