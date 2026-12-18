@@ -134,7 +134,7 @@ export function BooleanCard({ item, date, entries, settings }: CardProps) {
 
 export function TimestampCard({ item, date, entries, settings }: CardProps) {
   const { addEntry } = useApp()
-  const [time, setTime] = useState<string | null>(null)
+  const [time, setTime] = useState(() => defaultTime(date))
   const { choices, pick, reset } = useChoices(item)
   const count = dailyValue(item, entries, date, settings) ?? 0
 
@@ -147,27 +147,18 @@ export function TimestampCard({ item, date, entries, settings }: CardProps) {
     <CardShell summary={count === 1 ? '1 time' : `${count} times`}>
       <ChoicePicker item={item} choices={choices} onPick={pick} />
       <div className="row gap">
-        {date === todayKey() && (
-          <button className="btn primary" onClick={() => logAt(new Date().toISOString())}>
-            Log now
-          </button>
-        )}
         <label className="inline-field">
-          <span className="muted">{date === todayKey() ? 'or at' : 'at'}</span>
-          <input
-            type="time"
-            value={time ?? defaultTime(date)}
-            onChange={(e) => setTime(e.target.value)}
-          />
+          <span className="muted">at</span>
+          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
         </label>
         <button
-          className={`btn ${date === todayKey() ? '' : 'primary'}`}
+          className="btn primary"
           onClick={() => {
-            logAt(combineDateAndTime(date, time ?? defaultTime(date)).toISOString())
-            setTime(null)
+            logAt(combineDateAndTime(date, time).toISOString())
+            setTime(defaultTime(date))
           }}
         >
-          Log at time
+          Log
         </button>
       </div>
       <EntryList entries={entries} item={item} showValue={false} />
