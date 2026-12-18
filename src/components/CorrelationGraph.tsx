@@ -152,14 +152,23 @@ export function CorrelationGraph({
                         : undefined
                     }
                   />
-                  {e.result.isCausal && (
-                    <g transform={`translate(${e.labelX}, ${e.labelY})`}>
-                      <rect x="-14" y="-9" width="28" height="18" rx="9" className="corr-lag-bg" />
-                      <text y="3.5" textAnchor="middle" className="corr-lag-text">
-                        {e.result.lagDays}d
-                      </text>
-                    </g>
-                  )}
+                  <g transform={`translate(${e.labelX}, ${e.labelY})`}>
+                    <rect
+                      x={e.result.isCausal ? -15 : -10}
+                      y="-9"
+                      width={e.result.isCausal ? 30 : 20}
+                      height="18"
+                      rx="9"
+                      className={`corr-lag-bg ${pos ? 'pos' : 'neg'}`}
+                    />
+                    <text
+                      y="3.5"
+                      textAnchor="middle"
+                      className={`corr-lag-text ${pos ? 'pos' : 'neg'}`}
+                    >
+                      {e.result.isCausal ? `${sign}${e.result.lagDays}d` : sign}
+                    </text>
+                  </g>
                 </g>
               )
             })}
@@ -213,10 +222,10 @@ export function CorrelationGraph({
 
         <div className="corr-graph-legend small-text muted" aria-label="Graph legend">
           <span className="corr-legend-item">
-            <span className="corr-legend-swatch pos" aria-hidden /> Positive (+r)
+            <span className="corr-legend-swatch pos" aria-hidden /> + Positive (move together)
           </span>
           <span className="corr-legend-item">
-            <span className="corr-legend-swatch neg" aria-hidden /> Negative (−r)
+            <span className="corr-legend-swatch neg" aria-hidden /> − Negative (move opposite)
           </span>
           <span className="corr-legend-item">
             <span className="corr-legend-line solid" aria-hidden /> Cause → Effect
@@ -236,8 +245,8 @@ export function CorrelationGraph({
                 : 'Same-day link'}
             </span>
             <span className={`pill ${selectedEdge.r > 0 ? 'pos' : 'neg'}`}>
-              {selectedEdge.r > 0 ? '+' : '−'}
-              {formatNumber(Math.abs(selectedEdge.r), 2)}
+              {selectedEdge.r > 0 ? '↗ Positive' : '↘ Negative'} ({selectedEdge.r > 0 ? '+' : '−'}
+              {formatNumber(Math.abs(selectedEdge.r), 2)})
             </span>
             <button
               type="button"

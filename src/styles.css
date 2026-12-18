@@ -44,6 +44,12 @@
   --warning-contrast: #ffffff;
   --health: #0d9488;
   --health-soft: color-mix(in srgb, var(--health) 14%, transparent);
+  --corr-pos: var(--ok);
+  --corr-pos-soft: var(--ok-soft);
+  --corr-pos-border: var(--ok-border);
+  --corr-neg: #e11d48;
+  --corr-neg-soft: #ffe4e6;
+  --corr-neg-border: color-mix(in srgb, #e11d48 34%, transparent);
 
   /* Controls */
   --switch-knob: #ffffff;
@@ -92,6 +98,12 @@
     --warning-contrast: #ffffff;
     --health: #2dd4bf;
     --health-soft: color-mix(in srgb, var(--health) 16%, transparent);
+    --corr-pos: var(--ok);
+    --corr-pos-soft: var(--ok-soft);
+    --corr-pos-border: var(--ok-border);
+    --corr-neg: #fb7185;
+    --corr-neg-soft: rgb(251 113 133 / 15%);
+    --corr-neg-border: color-mix(in srgb, #fb7185 38%, transparent);
 
     --switch-knob: #f8fafc;
     --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 34%, transparent);
@@ -138,6 +150,12 @@
   --warning-contrast: #ffffff;
   --health: #2dd4bf;
   --health-soft: color-mix(in srgb, var(--health) 16%, transparent);
+  --corr-pos: var(--ok);
+  --corr-pos-soft: var(--ok-soft);
+  --corr-pos-border: var(--ok-border);
+  --corr-neg: #fb7185;
+  --corr-neg-soft: rgb(251 113 133 / 15%);
+  --corr-neg-border: color-mix(in srgb, #fb7185 38%, transparent);
 
   --switch-knob: #f8fafc;
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 34%, transparent);
@@ -1601,10 +1619,10 @@ input[type='range'] {
   transition: width var(--duration-normal) var(--ease-out);
 }
 .corr-meter-fill.pos {
-  background: var(--accent);
+  background: var(--corr-pos);
 }
 .corr-meter-fill.neg {
-  background: var(--health);
+  background: var(--corr-neg);
 }
 .corr-footer {
   justify-content: space-between;
@@ -1619,14 +1637,14 @@ input[type='range'] {
   color: var(--accent);
 }
 .pill.pos {
-  background: var(--ok-soft);
-  border-color: var(--ok-border);
-  color: var(--ok);
+  background: var(--corr-pos-soft);
+  border-color: var(--corr-pos-border);
+  color: var(--corr-pos);
 }
 .pill.neg {
-  background: var(--health-soft);
-  border-color: color-mix(in srgb, var(--health) 32%, transparent);
-  color: var(--health);
+  background: var(--corr-neg-soft);
+  border-color: var(--corr-neg-border);
+  color: var(--corr-neg);
 }
 
 .corr-graph-card {
@@ -1670,10 +1688,10 @@ input[type='range'] {
   stroke-linecap: round;
 }
 .corr-edge.pos {
-  stroke: var(--accent);
+  stroke: var(--corr-pos);
 }
 .corr-edge.neg {
-  stroke: var(--health);
+  stroke: var(--corr-neg);
 }
 .corr-edge.same-day {
   stroke-dasharray: 5 4;
@@ -1682,20 +1700,32 @@ input[type='range'] {
   filter: drop-shadow(0 0 4px var(--accent-glow));
 }
 .corr-arrow-head.pos {
-  fill: var(--accent);
+  fill: var(--corr-pos);
 }
 .corr-arrow-head.neg {
-  fill: var(--health);
+  fill: var(--corr-neg);
 }
 .corr-lag-bg {
   fill: var(--surface);
   stroke: var(--border-strong);
   stroke-width: 1;
 }
+.corr-lag-bg.pos {
+  stroke: var(--corr-pos-border);
+}
+.corr-lag-bg.neg {
+  stroke: var(--corr-neg-border);
+}
 .corr-lag-text {
   fill: var(--text-secondary);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 700;
+}
+.corr-lag-text.pos {
+  fill: var(--corr-pos);
+}
+.corr-lag-text.neg {
+  fill: var(--corr-neg);
 }
 .corr-node {
   fill: var(--surface);
@@ -1741,10 +1771,10 @@ input[type='range'] {
   display: inline-block;
 }
 .corr-legend-swatch.pos {
-  background: var(--accent);
+  background: var(--corr-pos);
 }
 .corr-legend-swatch.neg {
-  background: var(--health);
+  background: var(--corr-neg);
 }
 .corr-legend-line {
   width: 16px;

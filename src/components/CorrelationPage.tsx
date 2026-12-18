@@ -191,7 +191,7 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
                     : 'Same-day link'}
                 </span>
                 <span className={`pill ${c.r > 0 ? 'pos' : 'neg'}`}>
-                  {strengthLabel(c.strength)} ({sign}
+                  {c.r > 0 ? '↗ Positive' : '↘ Negative'} · {strengthLabel(c.strength)} ({sign}
                   {formatNumber(Math.abs(c.r), 2)})
                 </span>
               </div>
