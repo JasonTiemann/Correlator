@@ -196,7 +196,7 @@ function TodayView() {
               <li key={item.id} className="card stack-sm">
                 <div className="item-head">
                   <h3>
-                    {item.name}
+                    <span className="item-name-text">{item.name}</span>
                     {item.source === 'health' && <span className="badge health">Google Health</span>}
                     {scheduled !== null && (
                       <span className="badge">
