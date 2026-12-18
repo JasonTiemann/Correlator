@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { promptInstall, usePwa } from '../lib/pwa'
 import type { SettingsSection } from '../nav'
 import { useApp } from '../state/app'
@@ -88,6 +88,20 @@ function DataSection() {
 
 function TrackingSection() {
   const { settings, saveSettings } = useApp()
+  const supportsNotifications = typeof Notification !== 'undefined'
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    supportsNotifications ? Notification.permission : 'unsupported',
+  )
+
+  const requestNotifications = async () => {
+    if (!supportsNotifications) return
+    try {
+      setNotifPerm(await Notification.requestPermission())
+    } catch {
+      /* ignored */
+    }
+  }
+
   return (
     <section className="card stack-sm">
       <h2>Tracking</h2>
@@ -122,6 +136,63 @@ function TrackingSection() {
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="field" style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--border)' }}>
+        <div className="row gap center-v">
+          <span className="grow">Daily missing-data reminder</span>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={settings.reminderEnabled}
+              onChange={(e) =>
+                void saveSettings({ ...settings, reminderEnabled: e.target.checked })
+              }
+              aria-label="Enable daily missing-data reminder"
+            />
+            <span className="slider" />
+          </label>
+        </div>
+        {settings.reminderEnabled && (
+          <div className="stack-sm">
+            <label className="field">
+              <span>Reminder time (defaults to 9:00 PM)</span>
+              <input
+                type="time"
+                value={settings.reminderTime}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    void saveSettings({ ...settings, reminderTime: e.target.value })
+                  }
+                }}
+              />
+            </label>
+            <p className="muted small-text">
+              Shows an alert at or after this time when you open Correlator and today is missing
+              data for any unscheduled manual item.
+            </p>
+            {notifPerm === 'default' && (
+              <div>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => void requestNotifications()}
+                >
+                  Enable browser notifications
+                </button>
+              </div>
+            )}
+            {notifPerm === 'granted' && (
+              <p className="muted small-text">Browser popup notifications are enabled.</p>
+            )}
+            {notifPerm === 'denied' && (
+              <p className="muted small-text">
+                Browser notifications are blocked in your browser settings. You’ll still see the
+                in-app reminder banner.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </section>
   )
@@ -225,7 +296,7 @@ const GROUPS: Group[] = [
   {
     id: 'tracking',
     title: 'Tracking',
-    description: 'When your day starts',
+    description: 'Day start, units and daily reminder',
     render: () => <TrackingSection />,
   },
   {

@@ -73,6 +73,10 @@ export interface Settings {
   disallowedCorrelations: DisallowedCorrelation[]
   /** Preferred display unit system for Google Health metrics. */
   unitSystem: UnitSystem
+  /** Whether to show a daily reminder when today has missing data. */
+  reminderEnabled: boolean
+  /** Local HH:mm time (24h) for the daily missing-data reminder. Defaults to 21:00 (9 PM). */
+  reminderTime: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -80,6 +84,8 @@ export const DEFAULT_SETTINGS: Settings = {
   healthSyncDays: 30,
   disallowedCorrelations: [],
   unitSystem: 'metric',
+  reminderEnabled: true,
+  reminderTime: '21:00',
 }
 
 export const CORRELATION_ROLE_LABELS: Record<CorrelationRole, string> = {
