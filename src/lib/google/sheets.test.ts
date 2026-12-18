@@ -145,6 +145,8 @@ describe('settings rows', () => {
       healthSyncDays: 90,
       disallowedCorrelations: [{ pairKey: '["a","b"]', labelA: 'A', labelB: 'B' }],
       unitSystem: 'imperial' as const,
+      reminderEnabled: false,
+      reminderTime: '20:30',
     }
     expect(rowsToSettings(settingsToRows(s))).toEqual(s)
   })
@@ -162,6 +164,12 @@ describe('settings rows', () => {
     })
     expect(rowsToSettings([['unitSystem', 'bogus']])).toMatchObject({
       unitSystem: 'metric',
+    })
+    expect(rowsToSettings([['reminderEnabled', 'FALSE']])).toMatchObject({
+      reminderEnabled: false,
+    })
+    expect(rowsToSettings([['reminderTime', '99:99']])).toMatchObject({
+      reminderTime: '21:00',
     })
   })
 })

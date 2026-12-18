@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BottomNav } from './components/BottomNav'
 import { CorrelationPage } from './components/CorrelationPage'
+import { DailyReminder } from './components/DailyReminder'
 import { HistoryPage } from './components/HistoryPage'
 import { ItemsPage } from './components/ItemsPage'
 import { PwaNotices } from './components/PwaNotices'
@@ -98,6 +99,7 @@ function Screens() {
       </header>
       <main className="content">
         <Banners />
+        <DailyReminder onTrack={() => setTracking(true)} />
         {page === 'correlation' && <CorrelationPage onNavigate={navigate} />}
         {page === 'history' && <HistoryPage />}
         {page === 'items' && <ItemsPage />}

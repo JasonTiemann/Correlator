@@ -39,6 +39,18 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting()
 })
 
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus()
+      }
+      return self.clients.openWindow(self.registration.scope)
+    }),
+  )
+})
+
 /** Page loads: prefer fresh HTML, fall back to the cached shell when offline/slow. */
 async function navigate(request) {
   const cache = await caches.open(CACHE)
