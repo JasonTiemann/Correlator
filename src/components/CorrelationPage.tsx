@@ -77,46 +77,7 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
   const visibleLinks = visible.filter(isLinkFinding)
   const hiddenGroups = visible.length - visibleLinks.length
 
-  if (results.length === 0) {
-    const enoughData = trackedItems >= MIN_ITEMS && trackedDays >= MIN_CORRELATION_DAYS
-    return (
-      <div className="stack">
-        <h2 className="section-title">Correlations</h2>
-        <section className="card empty">
-          <h3>{enoughData ? 'No reliable correlations yet' : 'Not enough data yet'}</h3>
-          <p className="muted">
-            {enoughData
-              ? 'Checked every tracked item, sub-category and time of day for same-day links, 1–3 day lags, events within a few hours of each other and pairs that matter together. Nothing has passed the statistical checks yet; keep logging to surface reliable patterns.'
-              : `Keep tracking. Once you have at least ${MIN_CORRELATION_DAYS} days across 2 or more items, Correlator will automatically check for patterns and cause-and-effect links.`}
-          </p>
-          <dl className="stats progress-stats">
-            <div>
-              <dt>Items with data</dt>
-              <dd>
-                {trackedItems} / {MIN_ITEMS}
-              </dd>
-            </div>
-            <div>
-              <dt>Days tracked</dt>
-              <dd>
-                {trackedDays} / {MIN_CORRELATION_DAYS}
-              </dd>
-            </div>
-          </dl>
-          {!hasItems && (
-            <div className="row gap center">
-              <button className="btn primary" onClick={() => onNavigate('items')}>
-                Create an item
-              </button>
-              <button className="btn" onClick={() => onNavigate('settings', 'health')}>
-                Connect Google Health
-              </button>
-            </div>
-          )}
-        </section>
-      </div>
-    )
-  }
+  const enoughData = trackedItems >= MIN_ITEMS && trackedDays >= MIN_CORRELATION_DAYS
 
   return (
     <div className="stack">
@@ -124,8 +85,9 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
         <div className="grow">
           <h2 className="section-title">Correlations</h2>
           <p className="muted small-text">
-            {results.length} {results.length === 1 ? 'finding' : 'findings'} across {trackedItems}{' '}
-            items &amp; {trackedDays} days
+            {results.length > 0
+              ? `${results.length} ${results.length === 1 ? 'finding' : 'findings'} across ${trackedItems} items & ${trackedDays} days`
+              : `${trackedItems} ${trackedItems === 1 ? 'item' : 'items'} & ${trackedDays} ${trackedDays === 1 ? 'day' : 'days'} tracked`}
           </p>
         </div>
         <div className="row gap wrap">
@@ -187,6 +149,35 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
             </p>
           )}
         </>
+      ) : results.length === 0 ? (
+        <section className="card empty">
+          <h3>{enoughData ? 'No reliable correlations yet' : 'Not enough data yet'}</h3>
+          <p className="muted">
+            {enoughData
+              ? 'Checked every tracked item, sub-category and time of day for same-day links, 1–3 day lags, events within a few hours of each other and pairs that matter together. Nothing has passed the statistical checks yet; keep logging to surface reliable patterns.'
+              : `Keep tracking. Once you have at least ${MIN_CORRELATION_DAYS} days across 2 or more items, Correlator will automatically check for patterns and cause-and-effect links.`}
+          </p>
+          <dl className="stats progress-stats">
+            <div>
+              <dt>Items with data</dt>
+              <dd>{trackedItems}</dd>
+            </div>
+            <div>
+              <dt>Days tracked</dt>
+              <dd>{trackedDays}</dd>
+            </div>
+          </dl>
+          {!hasItems && (
+            <div className="row gap center">
+              <button className="btn primary" onClick={() => onNavigate('items')}>
+                Create an item
+              </button>
+              <button className="btn" onClick={() => onNavigate('settings', 'health')}>
+                Connect Google Health
+              </button>
+            </div>
+          )}
+        </section>
       ) : (
         <ul className="plain-list stack-sm">
           {visible.map((f) => (

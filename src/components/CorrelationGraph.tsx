@@ -61,6 +61,18 @@ export function CorrelationGraph({
   const toggleEdge = (id: string) =>
     setSelection((cur) => (cur?.kind === 'edge' && cur.id === id ? null : { kind: 'edge', id }))
 
+  if (results.length === 0) {
+    return (
+      <section className="card empty">
+        <h3>No graph links yet</h3>
+        <p className="muted">
+          No pairwise correlations have crossed the statistical threshold yet. Keep logging to see
+          items and links appear here.
+        </p>
+      </section>
+    )
+  }
+
   return (
     <div className="stack-sm">
       <section className="card corr-graph-card">
