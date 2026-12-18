@@ -69,38 +69,60 @@ function CardShell({ summary, children }: { summary: string; children: ReactNode
 }
 
 export function BooleanCard({ item, date, entries, settings }: CardProps) {
-  const { toggleBoolean } = useApp()
+  const { toggleBoolean, addEntry } = useApp()
   const done = (dailyValue(item, entries, date, settings) ?? 0) > 0
   const scheduled = scheduledValueForDate(item, date)
   const overridden = scheduled !== null && entries.length > 0
   const { choices, pick, reset } = useChoices(item)
-  const recorded = done ? formatChoices(item, entries[0]?.choices ?? {}) : ''
+  const hasOptions = item.categories.length > 0
+  // Options can be picked until the day has an entry; after that they are fixed.
+  const canPick = hasOptions && entries.length === 0
+  const recorded = done && entries.length > 0 ? formatChoices(item, entries[0]?.choices ?? {}) : ''
+  const withOptions = (text: string) => (recorded ? `${text} · ${recorded}` : text)
   const summary = overridden
-    ? `Overridden: ${done ? 'Yes' : 'No'} (scheduled ${scheduled > 0 ? 'Yes' : 'No'})`
+    ? withOptions(`Overridden: ${done ? 'Yes' : 'No'} (scheduled ${scheduled > 0 ? 'Yes' : 'No'})`)
     : scheduled !== null
-      ? `Scheduled: ${done ? 'Yes' : 'No'}`
+      ? `Scheduled: ${scheduled > 0 ? 'Yes' : 'No'}`
       : done
-        ? recorded
-          ? `Done · ${recorded}`
-          : 'Done'
+        ? withOptions('Done')
         : 'Not yet'
+  const scheduledYes = scheduled !== null && scheduled > 0
   const buttonLabel = overridden
     ? `Reset to scheduled (${scheduled > 0 ? 'Yes' : 'No'})`
     : scheduled !== null
-      ? `Override to ${done ? 'No' : 'Yes'}`
+      ? `Override to ${scheduledYes ? 'No' : 'Yes'}`
       : done
         ? '✓ Happened'
         : 'Mark as happened'
 
+  // A scheduled "yes" has no entry to carry the chosen options, so confirm it explicitly.
+  const confirmScheduledYes = () => {
+    void addEntry({
+      itemId: item.id,
+      date,
+      timestamp: combineDateAndTime(date, defaultTime(date)).toISOString(),
+      value: 1,
+      choices,
+    })
+    reset()
+  }
+
   return (
     <CardShell summary={summary}>
       {/* Choices are fixed once logged; untick to log again with different ones. */}
-      {!done && scheduled === null && <ChoicePicker item={item} choices={choices} onPick={pick} />}
+      {canPick && <ChoicePicker item={item} choices={choices} onPick={pick} />}
+      {canPick && scheduledYes && (
+        <button type="button" className="toggle-btn" onClick={confirmScheduledYes}>
+          Confirm Yes with these options
+        </button>
+      )}
       <button
-        className={`toggle-btn ${done ? 'on' : ''}`}
+        className={`toggle-btn ${done && !(canPick && scheduledYes) ? 'on' : ''}`}
         aria-pressed={done}
         onClick={() => {
-          void toggleBoolean(item.id, date, choices)
+          // Overriding a scheduled "yes" to "no" has no use for options.
+          const overridingToNo = scheduledYes && entries.length === 0
+          void toggleBoolean(item.id, date, overridingToNo ? undefined : choices)
           reset()
         }}
       >
