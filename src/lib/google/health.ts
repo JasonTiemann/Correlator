@@ -158,16 +158,157 @@ export function sleepMinutes(dataPoint: Json): number | undefined {
   return toNumber(summary?.minutesAsleep)
 }
 
+/** Local clock hour (0..24, fractional) from a civil time object/string or UTC instant + offset. */
+function localHoursOf(civil: unknown, iso: unknown, utcOffset: unknown): number | undefined {
+  if (civil && typeof civil === 'object') {
+    const time = (civil as Json).time
+    if (time && typeof time === 'object') {
+      const h = toNumber((time as Json).hours)
+      const m = toNumber((time as Json).minutes) ?? 0
+      if (h !== undefined && h >= 0 && h < 24) return h + m / 60
+    }
+  }
+  if (typeof civil === 'string') {
+    const match = /T(\d{2}):(\d{2})/.exec(civil)
+    if (match) return Number(match[1]) + Number(match[2]) / 60
+  }
+  if (typeof iso === 'string') {
+    const t = Date.parse(iso)
+    if (!Number.isNaN(t)) {
+      const offset = durationSeconds(utcOffset)
+      if (offset === undefined) {
+        const d = new Date(t)
+        return d.getHours() + d.getMinutes() / 60
+      }
+      const d = new Date(t + offset * 1000)
+      return d.getUTCHours() + d.getUTCMinutes() / 60
+    }
+  }
+  return undefined
+}
+
+export function sleepStartHours(dataPoint: Json): number | undefined {
+  const interval = (dataPoint.sleep as Json | undefined)?.interval as Json | undefined
+  if (!interval) return undefined
+  return localHoursOf(interval.civilStartTime, interval.startTime, interval.startUtcOffset)
+}
+
+export function sleepEndHours(dataPoint: Json): number | undefined {
+  const interval = (dataPoint.sleep as Json | undefined)?.interval as Json | undefined
+  if (!interval) return undefined
+  return localHoursOf(interval.civilEndTime, interval.endTime, interval.endUtcOffset)
+}
+
+/** Encodes bedtime relative to midnight so 10:30 PM is -1.5 and 1:00 AM is +1.0 (no wrap jump). */
+export function bedtimeRelativeToMidnight(hours: number): number {
+  return hours >= 12 ? hours - 24 : hours
+}
+
+export function sleepStageMinutes(
+  dataPoint: Json,
+  stage: 'DEEP' | 'LIGHT' | 'REM' | 'AWAKE',
+): number | undefined {
+  const summary = (dataPoint.sleep as Json | undefined)?.summary as Json | undefined
+  if (!summary) return undefined
+  const stages = summary.stagesSummary
+  if (Array.isArray(stages)) {
+    for (const s of stages) {
+      if (s && typeof s === 'object' && (s as Json).type === stage) {
+        return toNumber((s as Json).minutes)
+      }
+    }
+  }
+  if (stage === 'AWAKE') return toNumber(summary.minutesAwake)
+  return undefined
+}
+
+function sleepSessionDuration(dataPoint: Json): number {
+  const summary = (dataPoint.sleep as Json | undefined)?.summary as Json | undefined
+  return toNumber(summary?.minutesAsleep) ?? toNumber(summary?.minutesInSleepPeriod) ?? 0
+}
+
+/** Extracts daily values for any sleep metric from a list of `sleep` dataPoints. */
+export function extractSleepDays(metric: HealthMetric, dataPoints: Json[]): DayValue[] {
+  const isMainSessionMetric =
+    metric.key === 'sleep-bedtime' ||
+    metric.key === 'sleep-wake-time' ||
+    metric.key === 'sleep-latency'
+
+  if (isMainSessionMetric) {
+    const mainByDay = new Map<string, { duration: number; dp: Json }>()
+    for (const dp of dataPoints) {
+      const date = sleepEndDate(dp)
+      if (!date) continue
+      const duration = sleepSessionDuration(dp)
+      const cur = mainByDay.get(date)
+      if (!cur || duration > cur.duration) mainByDay.set(date, { duration, dp })
+    }
+    const out: DayValue[] = []
+    for (const [date, { dp }] of mainByDay) {
+      const summary = (dp.sleep as Json | undefined)?.summary as Json | undefined
+      let raw: number | undefined
+      if (metric.key === 'sleep-bedtime') {
+        const h = sleepStartHours(dp)
+        raw = h === undefined ? undefined : bedtimeRelativeToMidnight(h)
+      } else if (metric.key === 'sleep-wake-time') {
+        raw = sleepEndHours(dp)
+      } else if (metric.key === 'sleep-latency') {
+        raw = toNumber(summary?.minutesToFallAsleep)
+      }
+      if (raw !== undefined) out.push({ date, value: roundTo(raw, metric.decimals) })
+    }
+    return out
+  }
+
+  const byDay = new Map<string, number>()
+  for (const dp of dataPoints) {
+    const date = sleepEndDate(dp)
+    if (!date) continue
+    const summary = (dp.sleep as Json | undefined)?.summary as Json | undefined
+    let raw: number | undefined
+    switch (metric.key) {
+      case 'sleep': {
+        const m = sleepMinutes(dp)
+        raw = m === undefined ? undefined : m / 60
+        break
+      }
+      case 'sleep-in-bed': {
+        const m = toNumber(summary?.minutesInSleepPeriod)
+        raw = m === undefined ? undefined : m / 60
+        break
+      }
+      case 'sleep-deep':
+        raw = sleepStageMinutes(dp, 'DEEP')
+        break
+      case 'sleep-light':
+        raw = sleepStageMinutes(dp, 'LIGHT')
+        break
+      case 'sleep-rem':
+        raw = sleepStageMinutes(dp, 'REM')
+        break
+      case 'sleep-awake':
+        raw = sleepStageMinutes(dp, 'AWAKE')
+        break
+    }
+    if (raw !== undefined) byDay.set(date, (byDay.get(date) ?? 0) + raw)
+  }
+
+  return [...byDay].map(([date, value]) => ({
+    date,
+    value: roundTo(value, metric.decimals),
+  }))
+}
+
 interface ListResponse {
   dataPoints?: Json[]
   nextPageToken?: string
 }
 
-async function fetchSleep(metric: HealthMetric, from: string, to: string): Promise<DayValue[]> {
+async function fetchSleepDataPoints(from: string, to: string): Promise<Json[]> {
   const filter =
     `sleep.interval.civil_end_time >= "${from}" AND ` +
     `sleep.interval.civil_end_time < "${addDays(to, 1)}"`
-  const minutesByDay = new Map<string, number>()
+  const points: Json[] = []
   let pageToken: string | undefined
   do {
     const params = new URLSearchParams({ filter, pageSize: '25' })
@@ -176,20 +317,14 @@ async function fetchSleep(metric: HealthMetric, from: string, to: string): Promi
       'health',
       `${HEALTH}/users/me/dataTypes/sleep/dataPoints?${params}`,
     )
-    for (const dp of res.dataPoints ?? []) {
-      const date = sleepEndDate(dp)
-      const minutes = sleepMinutes(dp)
-      if (date && minutes !== undefined) {
-        minutesByDay.set(date, (minutesByDay.get(date) ?? 0) + minutes)
-      }
-    }
+    points.push(...(res.dataPoints ?? []))
     pageToken = res.nextPageToken || undefined
   } while (pageToken)
+  return points
+}
 
-  return [...minutesByDay].map(([date, minutes]) => ({
-    date,
-    value: roundTo(minutes / 60, metric.decimals),
-  }))
+async function fetchSleep(metric: HealthMetric, from: string, to: string): Promise<DayValue[]> {
+  return extractSleepDays(metric, await fetchSleepDataPoints(from, to))
 }
 
 export function fetchMetricDays(metric: HealthMetric, from: string, to: string): Promise<DayValue[]> {
@@ -258,8 +393,9 @@ export async function syncHealthItems(items: Item[], days: number): Promise<Sync
   const targets = items.filter((i) => i.source === 'health' && i.enabled)
   const errors: Record<string, string> = {}
   const entries: Entry[] = []
-  // Multiple metrics (e.g. calories, protein, fat) can share one dailyRollUp endpoint.
+  // Multiple metrics (e.g. calories, protein, fat; or sleep phases) share one fetch per run.
   const rollupCache = new Map<string, Promise<Json[]>>()
+  let sleepCache: Promise<Json[]> | null = null
 
   await mapWithConcurrency(targets, 3, async (item) => {
     const metric = HEALTH_METRICS_BY_KEY[item.healthKey]
@@ -270,7 +406,8 @@ export async function syncHealthItems(items: Item[], days: number): Promise<Sync
     try {
       let values: DayValue[]
       if (metric.mode === 'sleep') {
-        values = await fetchMetricDays(metric, from, to)
+        sleepCache ??= fetchSleepDataPoints(from, to)
+        values = extractSleepDays(metric, await sleepCache)
       } else {
         const dataType = metric.dataType ?? metric.key
         const cacheKey = `${dataType}:${metric.maxRangeDays}`

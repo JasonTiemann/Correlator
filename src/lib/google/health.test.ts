@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest'
 import type { Entry } from '../../types'
 import { HEALTH_METRICS, HEALTH_METRICS_BY_KEY } from '../healthCatalog'
 import {
+  bedtimeRelativeToMidnight,
   changedEntries,
   chunkRange,
   civilDateTime,
   civilToKey,
+  extractSleepDays,
   sleepEndDate,
+  sleepEndHours,
   sleepMinutes,
+  sleepStageMinutes,
+  sleepStartHours,
 } from './health'
 
 const civil = (y: number, m: number, d: number) => ({
@@ -144,6 +149,96 @@ describe('sleep parsing', () => {
   it('returns undefined for malformed points', () => {
     expect(sleepEndDate({})).toBeUndefined()
     expect(sleepMinutes({})).toBeUndefined()
+    expect(sleepStartHours({})).toBeUndefined()
+    expect(sleepEndHours({})).toBeUndefined()
+    expect(sleepStageMinutes({}, 'DEEP')).toBeUndefined()
+  })
+
+  it('extracts bedtime, wake-up time, phases, in-bed time, and latency', () => {
+    const main = {
+      sleep: {
+        interval: {
+          civilStartTime: { date: { year: 2026, month: 3, day: 10 }, time: { hours: 22, minutes: 30 } },
+          civilEndTime: { date: { year: 2026, month: 3, day: 11 }, time: { hours: 6, minutes: 45 } },
+        },
+        summary: {
+          minutesInSleepPeriod: '495',
+          minutesAsleep: '450',
+          minutesAwake: '45',
+          minutesToFallAsleep: '12',
+          stagesSummary: [
+            { type: 'DEEP', minutes: 90 },
+            { type: 'LIGHT', minutes: 240 },
+            { type: 'REM', minutes: 120 },
+            { type: 'AWAKE', minutes: 30 },
+          ],
+        },
+      },
+    }
+    const nap = {
+      sleep: {
+        interval: {
+          civilStartTime: { date: { year: 2026, month: 3, day: 11 }, time: { hours: 14, minutes: 0 } },
+          civilEndTime: { date: { year: 2026, month: 3, day: 11 }, time: { hours: 14, minutes: 30 } },
+        },
+        summary: {
+          minutesInSleepPeriod: '30',
+          minutesAsleep: '25',
+          minutesAwake: '5',
+          stagesSummary: [{ type: 'LIGHT', minutes: 25 }],
+        },
+      },
+    }
+
+    expect(bedtimeRelativeToMidnight(22.5)).toBe(-1.5)
+    expect(bedtimeRelativeToMidnight(1.25)).toBe(1.25)
+
+    // Bedtime, wake-up, and latency come from the main (longest) session, not the nap.
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-bedtime'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: -1.5 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-wake-time'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 6.75 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-latency'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 12 },
+    ])
+
+    // Duration and phase totals sum across sessions on the same wake-up date.
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 7.92 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-in-bed'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 8.75 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-deep'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 90 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-light'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 265 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-rem'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 120 },
+    ])
+    expect(extractSleepDays(HEALTH_METRICS_BY_KEY['sleep-awake'], [nap, main])).toEqual([
+      { date: '2026-03-11', value: 35 },
+    ])
+  })
+
+  it('falls back to UTC start/end time plus offset when civil clock time is missing', () => {
+    const dp = {
+      sleep: {
+        interval: {
+          startTime: '2026-03-11T05:30:00Z',
+          startUtcOffset: '-18000s',
+          endTime: '2026-03-11T12:15:00Z',
+          endUtcOffset: '-18000s',
+        },
+        summary: { minutesAsleep: '405' },
+      },
+    }
+    expect(sleepStartHours(dp)).toBeCloseTo(0.5, 4)
+    expect(sleepEndHours(dp)).toBeCloseTo(7.25, 4)
   })
 })
 
