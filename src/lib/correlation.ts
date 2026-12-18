@@ -230,7 +230,9 @@ function timeOfDaySeries(base: Series, times: Map<string, number[]>): Series[] {
  * start/end dates do not inject artificial zeros.
  */
 export function buildAllSeries(items: Item[], entries: Entry[], settings: Settings): Series[] {
-  const grouped = groupEntriesByItemAndDate(entries)
+  // Future days do not exist, so nothing after today feeds a calculation.
+  const today = todayKey()
+  const grouped = groupEntriesByItemAndDate(entries.filter((e) => e.date <= today))
   const out: Series[] = []
 
   for (const item of items) {
@@ -246,8 +248,8 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
     let lastDate = dates[dates.length - 1] ?? ''
     if (runsToToday) {
       const createdTs = Date.parse(item.createdAt)
-      const start = Number.isFinite(createdTs) ? dateKey(new Date(createdTs)) : todayKey()
-      const today = todayKey()
+      const created = Number.isFinite(createdTs) ? dateKey(new Date(createdTs)) : today
+      const start = created > today ? today : created
       firstDate = firstDate ? (start < firstDate ? start : firstDate) : start
       lastDate = lastDate ? (today > lastDate ? today : lastDate) : today
     }

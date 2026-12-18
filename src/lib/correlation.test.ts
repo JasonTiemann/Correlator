@@ -545,6 +545,15 @@ describe('buildAllSeries: yes/no items', () => {
     const item = makeItem({ id: 'b', name: 'Walked', type: 'boolean' })
     expect(buildAllSeries([item], [], DEFAULT_SETTINGS)).toHaveLength(1)
   })
+
+  it('ignores entries dated after today', () => {
+    const tomorrow = addDays(todayKey(), 1)
+    const item = makeItem({ id: 'v', name: 'Energy' })
+    const entries = [makeEntry('v', todayKey(), 5), makeEntry('v', tomorrow, 9)]
+    const s = buildAllSeries([item], entries, DEFAULT_SETTINGS).find((x) => x.key === 'v')!
+    expect(s.lastDate).toBe(todayKey())
+    expect(s.values.has(tomorrow)).toBe(false)
+  })
 })
 
 describe('computeCorrelationMatrix', () => {

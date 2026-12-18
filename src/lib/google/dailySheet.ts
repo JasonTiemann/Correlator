@@ -1,7 +1,7 @@
 import type { Entry, Item, Settings } from '../../types'
 import { latestDayValue, timeWeightedDayValue } from '../aggregate'
 import { permutationsOf } from '../categories'
-import { addDays, combineDateAndTime, dayRange, timeInputValue } from '../dates'
+import { addDays, combineDateAndTime, dayRange, timeInputValue, todayKey } from '../dates'
 import { healthEntryId, healthEntryTimestamp } from './health'
 
 /**
@@ -493,7 +493,12 @@ export function parseDateCell(cell: Cell): string | null {
 }
 
 /** All entries on the tab. `keyRow` is row 2, `dataRows` the rows below it. */
-export function entriesFromSheet(items: Item[], keyRow: Cell[], dataRows: Cell[][]): Entry[] {
+export function entriesFromSheet(
+  items: Item[],
+  keyRow: Cell[],
+  dataRows: Cell[][],
+  today = todayKey(),
+): Entry[] {
   const columnsByItem = new Map<string, { key: string; col: number }[]>()
   keyRow.forEach((cell, col) => {
     const key = str(cell)
@@ -508,8 +513,10 @@ export function entriesFromSheet(items: Item[], keyRow: Cell[], dataRows: Cell[]
   const seen = new Set<string>()
   for (const row of dataRows) {
     const date = parseDateCell(row[0])
+    // Future days do not exist yet: a row typed or pasted ahead of time is ignored.
+    if (!date || date > today) continue
     // A duplicated day (copy/paste in the sheet) must not double its entries.
-    if (!date || seen.has(date)) continue
+    if (seen.has(date)) continue
     seen.add(date)
     for (const item of items) {
       const cols = columnsByItem.get(item.id)
@@ -548,6 +555,8 @@ export interface PlanInput {
   /** Columns that must exist. */
   columns: DailyColumn[]
   cells: CellWrite[]
+  /** Latest day a row may be created for; defaults to today. */
+  today?: string
 }
 
 export interface DailyPlan {
@@ -569,6 +578,7 @@ export interface DailyPlan {
  */
 export function planDailyWrite(input: PlanInput): DailyPlan {
   const { headerLabels, headerKeys, dates, columns, cells } = input
+  const today = input.today ?? todayKey()
   const colOf = new Map<string, number>()
   headerKeys.forEach((cell, i) => {
     const key = str(cell)
@@ -625,7 +635,8 @@ export function planDailyWrite(input: PlanInput): DailyPlan {
     const sheetRow = rowOf.get(date)
     if (sheetRow !== undefined) {
       for (const [col, value] of row) cellUpdates.push({ row: sheetRow, col, value })
-    } else if ([...row.values()].some((v) => !isBlank(v))) {
+    } else if (date <= today && [...row.values()].some((v) => !isBlank(v))) {
+      // Never create a row for a future day.
       newDays.push(date)
     }
   }

@@ -395,6 +395,16 @@ describe('reading the whole tab', () => {
     expect(parseDateCell('not a date')).toBeNull()
   })
 
+  it('ignores rows for days that have not happened yet', () => {
+    const rows: Cell[][] = [
+      ['2026-03-09', 1],
+      ['2026-03-10', 1],
+      ['2026-03-11', 1],
+    ]
+    const entries = entriesFromSheet(items, keyRow, rows, '2026-03-10')
+    expect(entries.map((e) => e.date)).toEqual(['2026-03-09', '2026-03-10'])
+  })
+
   it('finds columns by key, so reordering or inserting columns is harmless', () => {
     const shuffled: Cell[] = ['date', 'it3@last', 'extra', 'it3', 'it1']
     const entries = entriesFromSheet(items, shuffled, [['2026-03-09', iso, 'x', 3, 1]])
@@ -415,6 +425,21 @@ describe('planning a write', () => {
 
   it('names columns like a spreadsheet', () => {
     expect([0, 25, 26, 27, 701, 702].map(colLetter)).toEqual(['A', 'Z', 'AA', 'AB', 'ZZ', 'AAA'])
+  })
+
+  it('never creates a row for a future day', () => {
+    const plan = planDailyWrite({
+      headerLabels: ['Date', 'Read'],
+      headerKeys: ['date', 'it1'],
+      dates: ['2026-03-09'],
+      columns: cols(boolItem),
+      cells: [
+        { date: '2026-03-10', key: 'it1', value: 1 },
+        { date: '2026-03-11', key: 'it1', value: 1 },
+      ],
+      today: '2026-03-10',
+    })
+    expect(plan.appendRows).toEqual([['2026-03-10', 1]])
   })
 
   it('adds new columns at the end and leaves earlier days blank', () => {

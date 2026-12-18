@@ -262,10 +262,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * are replaced by their sheet form (what a reload would give) and saved as cells.
    */
   const commitEntries = useCallback(
-    async (next: Entry[], touched: [string, string][]) => {
+    async (next: Entry[], touchedDays: [string, string][]) => {
+      // Future days never exist: not in memory, not on the sheet.
+      const today = todayKey()
+      const touched = touchedDays.filter(([, date]) => date <= today)
       const { entries: settled, days } = normalizeDays(
         itemsRef.current,
-        next,
+        next.filter((e) => e.date <= today),
         touched,
         settingsRef.current,
       )
