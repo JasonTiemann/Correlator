@@ -237,12 +237,14 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
     if (!item.enabled) continue
     const byDate = grouped.get(item.id) ?? new Map<string, Entry[]>()
     const scheduled = hasSchedule(item)
-    if (byDate.size === 0 && !scheduled) continue
+    // An unmarked yes/no day is a real "no", so these run from creation until today.
+    const runsToToday = scheduled || item.type === 'boolean'
+    if (byDate.size === 0 && !runsToToday) continue
 
     const dates = [...byDate.keys()].sort()
     let firstDate = dates[0] ?? ''
     let lastDate = dates[dates.length - 1] ?? ''
-    if (scheduled) {
+    if (runsToToday) {
       const createdTs = Date.parse(item.createdAt)
       const start = Number.isFinite(createdTs) ? dateKey(new Date(createdTs)) : todayKey()
       const today = todayKey()

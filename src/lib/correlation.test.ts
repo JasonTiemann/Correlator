@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { addDays } from './dates'
+import { addDays, todayKey } from './dates'
 import {
+  buildAllSeries,
   computeCorrelationMatrix,
   computeCorrelations,
   correlationPairKey,
@@ -488,13 +489,21 @@ describe('computeCorrelations: groups', () => {
   it('still finds a planted group among many unrelated items', () => {
     // ~250 group hypotheses here, so it takes about three months of days with both conditions.
     const rand = seededRandom(7)
+    const created = '2026-10-01T12:00:00.000Z'
     const items = [
-      makeItem({ id: 'late', name: 'Late night', type: 'boolean' }),
-      makeItem({ id: 'stress', name: 'Stressful day', type: 'boolean' }),
-      makeItem({ id: 'irritable', name: 'Irritable', type: 'boolean' }),
+      makeItem({ id: 'late', name: 'Late night', type: 'boolean', createdAt: created }),
+      makeItem({ id: 'stress', name: 'Stressful day', type: 'boolean', createdAt: created }),
+      makeItem({ id: 'irritable', name: 'Irritable', type: 'boolean', createdAt: created }),
     ]
     for (let k = 0; k < 6; k++) {
-      items.push(makeItem({ id: `noise${k}`, name: `Noise ${k}`, type: k % 2 ? 'boolean' : 'value' }))
+      items.push(
+        makeItem({
+          id: `noise${k}`,
+          name: `Noise ${k}`,
+          type: k % 2 ? 'boolean' : 'value',
+          createdAt: created,
+        }),
+      )
     }
     const entries: Entry[] = []
     for (let i = 0; i < 90; i++) {
@@ -516,6 +525,25 @@ describe('computeCorrelations: groups', () => {
     expect(groups.every((g) => g.conditions.every((c) => !c.series.itemId.startsWith('noise')))).toBe(
       true,
     )
+  })
+})
+
+describe('buildAllSeries: yes/no items', () => {
+  it('counts unmarked days as false from creation until today, and not before', () => {
+    const created = '2026-03-05T12:00:00.000Z'
+    const item = makeItem({ id: 'b', name: 'Walked', type: 'boolean', createdAt: created })
+    const series = buildAllSeries([item], [makeEntry('b', '2026-03-08', 1)], DEFAULT_SETTINGS)
+    const s = series.find((x) => x.key === 'b')!
+    expect(s.values.has('2026-03-04')).toBe(false)
+    expect(s.values.get('2026-03-05')).toBe(0)
+    expect(s.values.get('2026-03-08')).toBe(1)
+    expect(s.values.get('2026-03-09')).toBe(0)
+    expect(s.lastDate).toBe(todayKey())
+  })
+
+  it('still includes a yes/no item that has never been marked', () => {
+    const item = makeItem({ id: 'b', name: 'Walked', type: 'boolean' })
+    expect(buildAllSeries([item], [], DEFAULT_SETTINGS)).toHaveLength(1)
   })
 })
 
