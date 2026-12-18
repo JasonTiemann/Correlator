@@ -915,6 +915,27 @@ export function computeCorrelationMatrix(
   return { series: order.map((i) => tracks[i].series), cells }
 }
 
+/**
+ * Slices a precomputed matrix to `includedKeys` while preserving the original
+ * item ordering and Benjamini-Hochberg `q`-values.
+ */
+export function filterCorrelationMatrix(
+  matrix: CorrelationMatrix,
+  includedKeys: ReadonlySet<string>,
+): CorrelationMatrix | null {
+  const kept: number[] = []
+  for (let i = 0; i < matrix.series.length; i++) {
+    if (includedKeys.has(matrix.series[i].key)) kept.push(i)
+  }
+  if (kept.length < 2) return null
+  return {
+    series: kept.map((i) => matrix.series[i]),
+    cells: kept.map((origRow, newRow) =>
+      kept.slice(0, newRow).map((origCol) => matrix.cells[origRow][origCol]),
+    ),
+  }
+}
+
 const itemPairKey = (a: Series, b: Series) => [a.itemId, b.itemId].sort().join('|')
 
 /**

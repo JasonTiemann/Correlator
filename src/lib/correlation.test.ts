@@ -4,6 +4,7 @@ import {
   computeCorrelationMatrix,
   computeCorrelations,
   correlationPairKey,
+  filterCorrelationMatrix,
   type CorrelationResult,
   type GroupFinding,
   type PairFinding,
@@ -563,6 +564,24 @@ describe('computeCorrelationMatrix', () => {
     const m = computeCorrelationMatrix(items, entries, settings)!
     expect(m.cells.flat().filter((c) => c?.reliable)).toHaveLength(0)
     expect(computeCorrelationMatrix([], [], DEFAULT_SETTINGS)).toBeNull()
+  })
+
+  it('filters to selected items while preserving original statistics and returning null under 2', () => {
+    const { items, entries } = build()
+    const m = computeCorrelationMatrix(items, entries, DEFAULT_SETTINGS)!
+    const idxMood = m.series.findIndex((s) => s.itemId === 'mood')
+    const idxNoise = m.series.findIndex((s) => s.itemId === 'noise')
+    const origCell = idxMood > idxNoise ? m.cells[idxMood][idxNoise] : m.cells[idxNoise][idxMood]
+
+    const sliced = filterCorrelationMatrix(m, new Set(['mood', 'noise', 'unknown-id']))!
+    expect(sliced.series.map((s) => s.itemId)).toEqual(
+      idxMood < idxNoise ? ['mood', 'noise'] : ['noise', 'mood'],
+    )
+    expect(sliced.cells.map((row) => row.length)).toEqual([0, 1])
+    expect(sliced.cells[1][0]).toEqual(origCell)
+
+    expect(filterCorrelationMatrix(m, new Set(['mood']))).toBeNull()
+    expect(filterCorrelationMatrix(m, new Set())).toBeNull()
   })
 })
 

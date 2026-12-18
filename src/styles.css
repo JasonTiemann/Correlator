@@ -1845,6 +1845,63 @@ input[type='range'] {
   gap: 0.75rem;
   padding: 0.9rem;
 }
+.corr-matrix-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.corr-matrix-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.corr-matrix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.corr-matrix-chip {
+  appearance: none;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.corr-matrix-chip:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+.corr-matrix-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
+}
+.corr-matrix-chip.health.active {
+  background: var(--health-soft);
+  border-color: color-mix(in srgb, var(--health) 35%, transparent);
+  color: var(--health);
+}
+.corr-matrix-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .corr-matrix-scroll {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -2003,7 +2060,8 @@ input[type='range'] {
 
 @media (pointer: coarse) {
   .btn.small,
-  .segmented button {
+  .segmented button,
+  .corr-matrix-chip {
     min-height: 2.75rem;
   }
 }
