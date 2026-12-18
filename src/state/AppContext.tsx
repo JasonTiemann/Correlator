@@ -7,6 +7,7 @@ import { historyEntries, normalizeDays } from '../lib/google/dailySheet'
 import { apiFetch } from '../lib/google/http'
 import { SheetsStore } from '../lib/google/sheets'
 import { HEALTH_METRICS_BY_KEY } from '../lib/healthCatalog'
+import { convertEntriesForType } from '../lib/itemType'
 import { DEFAULT_SETTINGS, type Entry, type Item, type Settings } from '../types'
 import {
   AppContext,
@@ -240,7 +241,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateItem = useCallback(
     async (item: Item) => {
-      setItems((prev) => prev.map((i) => (i.id === item.id ? item : i)))
+      const prev = itemsRef.current.find((i) => i.id === item.id)
+      const nextItems = itemsRef.current.map((i) => (i.id === item.id ? item : i))
+      itemsRef.current = nextItems
+      setItems(nextItems)
+
+      if (prev && prev.type !== item.type) {
+        const today = todayKey()
+        const converted = convertEntriesForType(item.id, prev.type, item.type, entriesRef.current)
+        const touched = converted.touched.filter(([, date]) => date <= today)
+        const { entries: settled, days } = normalizeDays(
+          nextItems,
+          converted.entries.filter((e) => e.date <= today),
+          touched,
+          settingsRef.current,
+        )
+        entriesRef.current = settled
+        setEntries(settled)
+        await persist(async (s) => {
+          await s.updateItem(item)
+          if (days.length > 0) await s.saveDays(days, settingsRef.current)
+          if (prev.type === 'value' && item.type !== 'value') {
+            await s.removeLastColumns(item.id)
+          }
+        })
+        return
+      }
+
       await persist((s) => s.updateItem(item))
     },
     [persist],

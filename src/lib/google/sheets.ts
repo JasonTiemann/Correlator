@@ -708,6 +708,28 @@ export class SheetsStore {
     })
   }
 
+  /** Removes obsolete `@last` companion columns when a value item switches to boolean/timestamp. */
+  removeLastColumns(itemId: string): Promise<void> {
+    return this.enqueue(async () => {
+      const head = await this.readDailyHeader()
+      const columns = head.keys
+        .map((k, i) => ({ i, def: parseColumnKey(str(k)) }))
+        .filter((c) => c.def?.itemId === itemId && c.def.kind === 'last')
+        .map((c) => c.i)
+        .sort((a, b) => b - a)
+      if (columns.length === 0) return
+      await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+        body: {
+          requests: columns.map((i) => ({
+            deleteDimension: {
+              range: { sheetId: this.sheetIds.Daily, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 },
+            },
+          })),
+        },
+      })
+    })
+  }
+
   /**
    * Saves the given days (all of an item's entries on each) into their cells,
    * adding columns and rows as needed. Used for every entry change and for Health sync.

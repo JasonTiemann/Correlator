@@ -3,6 +3,7 @@ import { formatScheduleSummary } from '../lib/aggregate'
 import { cleanCategories } from '../lib/categories'
 import { addDays, todayKey } from '../lib/dates'
 import { MAX_HISTORY_DAYS, type HistoryFill } from '../lib/google/dailySheet'
+import { typeChangeNote } from '../lib/itemType'
 import { displayItemUnit } from '../lib/units'
 import { useApp } from '../state/app'
 import {
@@ -337,6 +338,7 @@ function ItemRow({ item }: { item: Item }) {
   const { updateItem, deleteItem, entries, settings } = useApp()
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(item.name)
+  const [type, setType] = useState<ItemType>(item.type)
   const [unit, setUnit] = useState(item.unit)
   const [min, setMin] = useState(item.min?.toString() ?? '')
   const [max, setMax] = useState(item.max?.toString() ?? '')
@@ -351,13 +353,16 @@ function ItemRow({ item }: { item: Item }) {
     if (!name.trim()) return setError('Name is required.')
     let lo = item.min
     let hi = item.max
-    if (item.type === 'value' && item.source === 'manual') {
+    if (type === 'value' && item.source === 'manual') {
       const a = parseBound(min)
       const b = parseBound(max)
       if (a === 'invalid' || b === 'invalid') return setError('Range limits must be numbers.')
       if (a !== null && b !== null && a > b) return setError('Minimum must not exceed maximum.')
       lo = a
       hi = b
+    } else if (item.source === 'manual') {
+      lo = null
+      hi = null
     }
     let nextCategories = item.categories
     if (item.source === 'manual') {
@@ -365,17 +370,24 @@ function ItemRow({ item }: { item: Item }) {
       if ('error' in cleaned) return setError(cleaned.error)
       nextCategories = cleaned.categories
     }
+    const nextType = item.source === 'manual' ? type : item.type
     setError(null)
     void updateItem({
       ...item,
       name: name.trim(),
-      unit: item.source === 'manual' && item.type === 'value' ? unit.trim() : item.unit,
+      type: nextType,
+      unit: item.source === 'manual' && nextType === 'value' ? unit.trim() : '',
       min: lo,
       max: hi,
       categories: nextCategories,
       role,
-      aggregation: item.type === 'value' && item.source === 'manual' ? aggregation : item.aggregation,
-      schedule: item.source === 'manual' && item.type !== 'timestamp' ? schedule : item.schedule,
+      aggregation: nextType === 'value' && item.source === 'manual' ? aggregation : 'timeWeighted',
+      schedule:
+        item.source === 'manual' && nextType !== 'timestamp' && nextType === item.type
+          ? schedule
+          : item.source === 'manual' && nextType !== 'timestamp'
+            ? schedule
+            : {},
     })
     setEditing(false)
   }
@@ -396,7 +408,34 @@ function ItemRow({ item }: { item: Item }) {
             <span>Name</span>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
           </label>
-          {item.type === 'value' && item.source === 'manual' && (
+          {item.source === 'manual' && (
+            <div className="field">
+              <span>Type</span>
+              <div className="segmented full" role="group" aria-label="Input type">
+                {TYPES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={type === t ? 'active' : ''}
+                    onClick={() => {
+                      if (t !== type) {
+                        setType(t)
+                        setSchedule(t === item.type ? item.schedule : {})
+                      }
+                    }}
+                  >
+                    {ITEM_TYPE_LABELS[t]}
+                  </button>
+                ))}
+              </div>
+              {type !== item.type && count > 0 && (
+                <span className="muted small-text">
+                  {typeChangeNote(item.type, type)} Your sheet will be updated automatically.
+                </span>
+              )}
+            </div>
+          )}
+          {type === 'value' && item.source === 'manual' && (
             <>
               <div className="row gap wrap">
                 <label className="field grow">
@@ -434,7 +473,7 @@ function ItemRow({ item }: { item: Item }) {
                 option from now on.
               </p>
               <ScheduleEditor
-                type={item.type}
+                type={type}
                 unit={unit}
                 min={parseBound(min) === 'invalid' ? null : (parseBound(min) as number | null)}
                 max={parseBound(max) === 'invalid' ? null : (parseBound(max) as number | null)}
@@ -455,6 +494,10 @@ function ItemRow({ item }: { item: Item }) {
               onClick={() => {
                 setEditing(false)
                 setError(null)
+                setType(item.type)
+                setUnit(item.unit)
+                setMin(item.min?.toString() ?? '')
+                setMax(item.max?.toString() ?? '')
                 setCategories(item.categories)
                 setRole(item.role)
                 setAggregation(item.aggregation)
