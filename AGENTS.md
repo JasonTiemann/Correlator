@@ -30,11 +30,20 @@ src/
   types.ts                 Item / Entry / Settings types, defaults, labels (single source of truth)
   components/              One file per page, plus BottomNav, TrackSheet (the "+" logging dialog; there is
                            no Track page), ItemCards, SignInScreen, PwaNotices. HealthPage lives inside
-                           Settings > Google Health. CorrelationPage is a placeholder skeleton.
+                           Settings > Google Health. CorrelationPage (list + CorrelationGraph) renders
+                           every finding kind through FindingCard.
   state/app.ts             AppContext type, useApp(), errorMessage() (API errors -> human text)
   state/AppContext.tsx     AppProvider: all state + optimistic updates + Sheets persistence + Health sync
   lib/aggregate.ts         Pure: how entries roll up into one number per item per day
   lib/dates.ts             Local-calendar-day helpers (YYYY-MM-DD "date keys")
+  lib/correlation.ts       Pure: series per item/option/time of day, day-level pairs + lags, triggers, FDR,
+                           ranking (computeCorrelations). Findings: PairFinding | TriggerFinding | GroupFinding
+  lib/stats.ts             Pure: rankit, inverse normal, Fisher exact, Benjamini-Hochberg, effective n,
+                           seeded PRNG, permutation p-values
+  lib/eventCoincidence.ts  Pure: "Y within hours after X" (event coincidence analysis, day-shuffle null)
+  lib/groupCorrelation.ts  Pure: two conditions that predict an outcome better together than alone
+  lib/correlationText.ts   Pure: plain-language sentences and stats lines for findings
+  lib/correlationGraph.ts  Pure: graph layout for pair/trigger findings
   lib/healthCatalog.ts     Google Health metric definitions (field extraction, units, scopes)
   lib/pwa.ts               Install / update / online state for the PWA
   lib/google/auth.ts       Google sign-in (GIS browser-only OR server-backed), token handling
@@ -117,15 +126,15 @@ Inferred from existing code; match them.
 - **React**: function components and hooks only; share state via `useApp()`, not prop-drilling or extra libraries. Obey `rules-of-hooks` (lint error). One exported component per file. Handle promises from event handlers with `void`. Interactive elements are real `<button>`s with accessible labels; status text uses `aria-live` / `role="alert"`.
 - **Styling**: single hand-written stylesheet, no CSS framework. Brand colour indigo `#4f46e5`. Mobile-first and touch-friendly (used as an installed phone app).
 - **Comments**: sparse; explain *why* (a Google quirk, pitfall, design decision), not what. Preserve existing explanatory comments when editing nearby code.
-- **Pure logic goes in `src/lib/` with unit tests** (`aggregate`, row mapping in `sheets`, Health parsing in `health`, `session` in the server). Side-effecting code stays thin around it. Tests sit next to the file as `*.test.ts` / `*.test.mjs`.
+- **Pure logic goes in `src/lib/` with unit tests** (`aggregate`, row mapping in `sheets`, Health parsing in `health`, correlation statistics, `session` in the server). Side-effecting code stays thin around it. Tests sit next to the file as `*.test.ts` / `*.test.mjs`.
 - **User-facing errors must be actionable**; extend `errorMessage()` in `state/app.ts` rather than surfacing raw API text where a clearer message is possible.
 - **Privacy first**: user data stays in their own Google account. No analytics, no third-party trackers, no user data on the server. Request minimum scopes (`drive.file`, not full Drive).
 - Keep dependencies minimal. Server code is plain Node ESM (`.mjs`) using only built-ins (`process.loadEnvFile`, global `fetch`), no framework.
 
 ## Testing guidance
 
-- Add/update tests for any change to aggregation, row mapping, Health parsing/date handling or session sealing; run `npm test`.
-- Existing tests: `src/lib/aggregate.test.ts`, `src/lib/google/sheets.test.ts`, `src/lib/google/dailySheet.test.ts`, `src/lib/google/health.test.ts`, `server/session.test.mjs`. UI components have no automated tests, so verify UI changes by running the app.
+- Add/update tests for any change to aggregation, row mapping, Health parsing/date handling, session sealing or correlation statistics; run `npm test`.
+- Existing tests: `src/lib/aggregate.test.ts`, `src/lib/google/sheets.test.ts`, `src/lib/google/dailySheet.test.ts`, `src/lib/google/health.test.ts`, `server/session.test.mjs`, and for correlations `src/lib/{correlation,stats,eventCoincidence,correlationText,correlationGraph}.test.ts`. Correlation tests use seeded synthetic data (`seededRandom`); strictly alternating or linear-trend data is rejected by the autocorrelation guard, so do not use it to plant an effect. UI components have no automated tests, so verify UI changes by running the app.
 - Real Google sign-in can't be exercised by automated tests; call out in your summary anything you couldn't verify end to end.
 
 ## Git and housekeeping

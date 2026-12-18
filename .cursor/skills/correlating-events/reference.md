@@ -33,7 +33,10 @@ export function ranks(xs: number[]): number[] {
   return out
 }
 
-/** Acklam's rational approximation of the inverse standard normal CDF (|error| < 1.2e-9). */
+/**
+ * Acklam's rational approximation of the inverse standard normal CDF. As written it is
+ * about 1e-5 off in the tails; `src/lib/stats.ts` adds one Halley step (≈ 1e-8).
+ */
 export function inverseNormalCdf(p: number): number {
   const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239]
   const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572]

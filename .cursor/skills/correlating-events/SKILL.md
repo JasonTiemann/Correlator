@@ -9,6 +9,23 @@ Correlator looks for relationships between one person's tracked items (an n-of-1
 
 Before changing anything, read `src/lib/correlation.ts` (how series are built and tested) and the data-model section of `AGENTS.md`.
 
+## 0. What is implemented
+
+| Concern | Where | Notes |
+| --- | --- | --- |
+| Series kinds `binary` / `count` / `continuous` / `bounded` / `timeOfDay` | `buildAllSeries` in `correlation.ts` | Time features: one `@time` series when ≥ 80% of days have a single event, otherwise `@first` and `@last`. |
+| Day-level pairs, lags 0..3 (`PairFinding`) | `correlation.ts` | B × B: phi, p = max(Fisher, t on n_eff). Everything else: rankit r, t test on n_eff. Yes/no sides get a with/without `contrast`. |
+| Lag confirmation | `survivesPrewhitening` | A lagged link must keep its sign and p ≤ .05 after AR(1) prewhitening. |
+| Small samples (< 20 days) | `holdsUpInSmallSample` | Seeded permutation test must also pass. |
+| Weekday confound | `isWeekdayPattern` | Flags (does not hide) links that keep less than half their r, or flip sign, after removing weekday means; shown last. |
+| Duplicates | `collapseTimeVariants` | One clock-time variant per item pair; same-day time ↔ time links are dropped when a trigger between the items explains them. |
+| Within-hours triggers (`TriggerFinding`) | `eventCoincidence.ts` | Same-day ECA, 3 h window, day-shuffled surrogates (999, extended to 9,999 for strong candidates). |
+| Groups of two (`GroupFinding`) | `groupCorrelation.ts` | Median-split conditions, 2×2 cells. BH on the standout cell vs all other days (Fisher / t on n_eff, ×4 for picking the cell), must beat the best single condition by 0.1 in r, then an interaction permutation test confirms. Max 10. With ~10 items (~250 group tests) expect to need about 3 months of data. |
+| Stats primitives | `stats.ts` | rankit, inverse normal, Fisher, BH, effective n, seeded PRNG, permutation p. |
+| Wording | `correlationText.ts`, `FindingCard.tsx` | "followed by", contrasts, cell counts, confidence hedge from q. |
+
+Not implemented yet (good next steps): threshold-event series from values, categorical × categorical (Cramér's V) beyond per-option breakdowns, weekly/monthly aggregates for slow effects, 3-item groups, groups at lag 1, and T × T groups.
+
 ## 1. Event types
 
 Every item becomes one or more *analysis series*. Classify each series before choosing a statistic.
@@ -100,7 +117,8 @@ For T × T groups, the event-coincidence version counts Y events preceded by **b
 
 With k series and L lags, Correlator runs about k(k−1)/2 × (2L + 1) tests: 20 series at 3 lags is 1,330 tests, so p ≤ 0.05 alone produces about 66 false "links" from pure noise. Group search multiplies that.
 
-- Control the **false discovery rate** with Benjamini-Hochberg across *every* test in one run (pairs, all lags and groups) at q = 0.05 to 0.10. Keep raw p for display only.
+- Control the **false discovery rate** with Benjamini-Hochberg at q = 0.10, **separately for each family** (day-level pairs at every lag, within-hours triggers, groups). One pooled family would let the thousands of group tests drown every pair. Keep raw p for display only.
+- Feed BH **analytic p-values** (t on n_eff, Fisher, and for groups the standout cell's test). A permutation p-value cannot go below 1/(rounds + 1), so with thousands of tests it could never survive BH. Use resampling as a **confirmation** step on survivors instead (prewhitening for lags, permutation for small samples and groups). Triggers are the exception: their surrogate p goes into BH directly, with adaptive rounds up to 9,999 so strong ones can pass.
 - Keep the effect-size floor as well (the current code uses |r| ≥ 0.3; Health Mashups used 0.5). Significance alone is not enough once there are many days.
 - Collapse duplicates: when a lag-1 and lag-2 link between the same pair both pass, show the best one. When an item and its breakdown both pass against the same Y, prefer the more specific one only if it is clearly stronger.
 - Filter **obvious** pairs (`isObviousPair`): Jones & Kelly found users call them junk ("you're more active when you have more steps"), and Bentley et al. reported the same. Extend `OBVIOUS_HEALTH_PAIRS` rather than special-casing in the UI.
@@ -118,7 +136,7 @@ Copy this when implementing or reviewing correlation code:
 - [ ] Pick statistic + test from the pair table; enforce minimum days and group sizes
 - [ ] Lags: adjust n for autocorrelation (or prewhiten) before comparing lags
 - [ ] Groups: binarize, 2x2 support, interaction/lift/synergy, permutation null
-- [ ] Benjamini-Hochberg across every test in the run
+- [ ] Benjamini-Hochberg per family (pairs, triggers, groups) on analytic p; resample only survivors
 - [ ] Effect-size floor, obvious/disallowed/same-item filters, de-duplicate lags
 - [ ] Plain-language sentence + counts/means + hedge; "followed by", never "causes"
 - [ ] Unit tests with synthetic data (see below); `npm run lint`, `npm test`, `npm run build`
@@ -127,7 +145,7 @@ Copy this when implementing or reviewing correlation code:
 ## 7. Repo rules for this code
 
 - Statistics are **pure functions in `src/lib/`** (`correlation.ts` or a sibling such as `lib/stats.ts`) with `*.test.ts` next to them. No npm statistics package: `react` and `react-dom` stay the only runtime dependencies. [reference.md](reference.md) has dependency-free rankit, inverse-normal, Fisher, Benjamini-Hochberg, ECA and synergy code in the repo's style.
-- Permutation and surrogate tests need a **seeded PRNG** so tests are deterministic, and a budget: run a cheap screen (rankit r with n_eff) first and permute only the survivors. This runs on phones inside `useMemo`, so keep a full recompute well under ~100 ms for a year of data, or move it to a Web Worker.
+- Permutation and surrogate tests need a **seeded PRNG** so tests are deterministic, and a budget: run a cheap screen (rankit r with n_eff) first and permute only the survivors. This runs on phones inside `useMemo`: a full run over ~25 series and 180 days takes about 0.2 s on a desktop (most of it rank transforms and trigger surrogates). Re-measure when adding tests, and move it to a Web Worker if it grows.
 - Test with synthetic data: independent AR(1) series must **not** produce links. A planted same-day, lagged, trigger-window or A∧B-only effect **must** be found. Skewed counts must not inflate false positives.
 - Only daily aggregates survive in the sheet (values: one synthetic entry per day; times: `HH:mm`; booleans: noon). Do not design methods that need intra-day value readings or boolean times.
 - New user-facing settings (window ΔT, FDR level) go in `Settings` and follow the Settings migration rules in `AGENTS.md`.

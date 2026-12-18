@@ -1626,8 +1626,13 @@ input[type='range'] {
 }
 .corr-footer {
   justify-content: space-between;
+  flex-wrap: wrap;
+}
+.corr-footer .btn {
+  white-space: nowrap;
 }
 .corr-stats {
+  flex: 1 1 12rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1645,6 +1650,22 @@ input[type='range'] {
   background: var(--corr-neg-soft);
   border-color: var(--corr-neg-border);
   color: var(--corr-neg);
+}
+.pill.group {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  border-style: dashed;
+  color: var(--accent);
+}
+.corr-note {
+  margin: 0;
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--border-strong);
+  line-height: 1.4;
+}
+.corr-group-plus {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .corr-graph-card {
@@ -1695,6 +1716,9 @@ input[type='range'] {
 }
 .corr-edge.same-day {
   stroke-dasharray: 5 4;
+}
+.corr-edge.trigger {
+  stroke-dasharray: 1 5;
 }
 .corr-edge-group.selected .corr-edge {
   filter: drop-shadow(0 0 4px var(--accent-glow));
@@ -1784,6 +1808,9 @@ input[type='range'] {
 }
 .corr-legend-line.dashed {
   border-top-style: dashed;
+}
+.corr-legend-line.dotted {
+  border-top-style: dotted;
 }
 
 /* ==========================================================================

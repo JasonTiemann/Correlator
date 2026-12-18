@@ -1,4 +1,4 @@
-import type { CorrelationResult, Series } from './correlation'
+import { isDirected, type LinkFinding, type Series } from './correlation'
 
 export const GRAPH_WIDTH = 680
 export const GRAPH_HEIGHT = 440
@@ -17,7 +17,7 @@ export interface GraphNode {
 
 export interface GraphEdge {
   id: string
-  result: CorrelationResult
+  result: LinkFinding
   sourceKey: string
   targetKey: string
   x1: number
@@ -45,13 +45,20 @@ export function shortNodeLabel(label: string): string {
   return truncateLabel(label, 18)
 }
 
+/** Short badge on an edge: lag in days, the trigger window in hours, or just the sign. */
+export function edgeBadge(f: LinkFinding): string {
+  const sign = f.sign > 0 ? '+' : '−'
+  if (f.kind === 'trigger') return `≤${Math.round(f.windowMinutes / 60)}h`
+  return f.isCausal ? `${sign}${f.lagDays}d` : sign
+}
+
 /**
  * Computes a deterministic 2D network layout for correlation results.
  *
  * Nodes are arranged on an ellipse with generous margins for outward labels,
  * and edges stop cleanly at each node's perimeter so arrowheads remain crisp.
  */
-export function buildGraphLayout(results: CorrelationResult[]): GraphLayout {
+export function buildGraphLayout(results: LinkFinding[]): GraphLayout {
   const width = GRAPH_WIDTH
   const height = GRAPH_HEIGHT
   if (results.length === 0) return { width, height, nodes: [], edges: [] }
@@ -115,12 +122,18 @@ export function buildGraphLayout(results: CorrelationResult[]): GraphLayout {
 
   const byKey = new Map(nodes.map((node) => [node.key, node]))
   const edges: GraphEdge[] = []
+  const lagged = new Set(
+    results
+      .filter((r) => r.kind === 'pair' && r.isCausal)
+      .map((r) => `${r.cause.key}->${r.effect.key}`),
+  )
 
   for (const result of results) {
     const src = byKey.get(result.cause.key)
     const dst = byKey.get(result.effect.key)
     if (!src || !dst) continue
 
+    const directed = isDirected(result)
     const dx = dst.x - src.x
     const dy = dst.y - src.y
     const dist = Math.hypot(dx, dy) || 1
@@ -128,16 +141,34 @@ export function buildGraphLayout(results: CorrelationResult[]): GraphLayout {
     const uy = dy / dist
 
     const startPad = NODE_RADIUS + 3
-    const endPad = result.isCausal ? NODE_RADIUS + 8 : NODE_RADIUS + 3
+    const endPad = directed ? NODE_RADIUS + 8 : NODE_RADIUS + 3
     const x1 = src.x + ux * startPad
     const y1 = src.y + uy * startPad
     const x2 = dst.x - ux * endPad
     const y2 = dst.y - uy * endPad
 
-    // Slight perpendicular curve for causal arrows so direction and lag label read clearly.
-    const bend = result.isCausal ? Math.min(26, dist * 0.1) : 0
     const mx = (x1 + x2) / 2
     const my = (y1 + y2) / 2
+    // Slight perpendicular curve for directed arrows so direction and lag label read clearly.
+    // Triggers bend further, to whichever side keeps their badge clear of other nodes, so it
+    // does not sit on a day-level link's badge (a lagged link between them takes the + side).
+    let bend = directed ? Math.min(26, dist * 0.1) : 0
+    if (result.kind === 'trigger') {
+      const size = Math.min(44, dist * 0.3)
+      const clearance = (sign: number) => {
+        // The badge sits halfway between the chord and the control point.
+        const lx = mx - (uy * size * sign) / 2
+        const ly = my + (ux * size * sign) / 2
+        let min = Infinity
+        for (const node of nodes) {
+          if (node === src || node === dst) continue
+          min = Math.min(min, Math.hypot(node.x - lx, node.y - ly))
+        }
+        return min
+      }
+      const laggedToo = lagged.has(`${result.cause.key}->${result.effect.key}`)
+      bend = laggedToo || clearance(-1) >= clearance(1) ? -size : size
+    }
     const qx = mx - uy * bend
     const qy = my + ux * bend
     // Midpoint of quadratic Bezier at t=0.5 is 0.25*P0 + 0.5*Q + 0.25*P1.

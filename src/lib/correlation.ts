@@ -1,173 +1,233 @@
 import { dailyValue, groupEntriesByItemAndDate, hasSchedule } from './aggregate'
 import { breakdownLabel, breakdownsOf, filterByBreakdown, type Breakdown } from './categories'
-import { addDays, dateKey, dayRange, todayKey } from './dates'
+import { dateKey, dayRange, diffDays, parseDateKey, todayKey } from './dates'
+import { eventCoincidence, type DayTimes } from './eventCoincidence'
+import { findGroupFindings } from './groupCorrelation'
+import {
+  benjaminiHochberg,
+  effectiveN,
+  fisherExact,
+  hashSeed,
+  pearsonPValue,
+  pearsonR,
+  permutationPValue,
+  rankitR,
+} from './stats'
 import type { CorrelationRole, Entry, Item, ItemSource, Settings } from '../types'
 
 export const MIN_CORRELATION_DAYS = 7
 export const MIN_ABS_R = 0.3
-export const MAX_P_VALUE = 0.05
+/** Benjamini-Hochberg false discovery rate, applied within each family of tests. */
+export const MAX_Q_VALUE = 0.1
 export const MAX_LAG_DAYS = 3
+/** Below this many days an analytic p-value must also pass a permutation test (Bishara & Hittner). */
+export const SMALL_SAMPLE_DAYS = 20
+/** A yes/no split needs at least this many days on its smaller side to say anything. */
+export const MIN_SPLIT_DAYS = 3
+export const TRIGGER_WINDOW_MINUTES = 180
+export const MIN_TRIGGER_EVENTS = 5
+export const MIN_TRIGGER_LIFT = 1.5
+export const MIN_TRIGGER_RATE = 0.3
 /** Minimum |r| advantage for a lagged link to establish temporal cause-and-effect over reverse/same-day. */
 const CAUSAL_MARGIN = 0.08
+const CONFIRM_P = 0.05
+const PERMUTATION_ROUNDS = 999
+/** Days of overlap before checking whether a link is just a weekday pattern (fewer for scheduled items). */
+const WEEKDAY_CHECK_DAYS = 21
+const WEEKDAY_CHECK_DAYS_SCHEDULED = 14
+/** A link is "mostly a weekday pattern" when less than this share survives removing weekday means. */
+const WEEKDAY_KEEP_SHARE = 0.5
+/** Share of days with exactly one event above which first/last time collapse into one "time" series. */
+const SINGLE_EVENT_SHARE = 0.8
+
+/**
+ * What a series measures, which decides the statistic used on it:
+ * binary (yes/no days), count (events per day), continuous (any number),
+ * bounded (a value with min and max, e.g. a 0-100 rating; treated as ordinal),
+ * timeOfDay (minutes after midnight of a timestamp item's first/last event).
+ */
+export type SeriesKind = 'binary' | 'count' | 'continuous' | 'bounded' | 'timeOfDay'
+export type TimeFeature = 'first' | 'last' | 'time'
 
 export interface Series {
-  /** Unique key: item.id, or `${item.id}::${category}::${option}` for a breakdown. */
+  /** Unique key: item.id, `${item.id}::${category}::${option}` for a breakdown, `${item.id}@first` etc. for a time. */
   key: string
   itemId: string
   label: string
   itemName: string
+  kind: SeriesKind
+  /** The item's stored unit (Health units are metric; convert for display). */
+  unit: string
   source: ItemSource
   healthKey: string
   role: CorrelationRole
   breakdown: Breakdown | null
+  timeFeature: TimeFeature | null
+  /** Built partly from a weekly schedule, so it tracks the weekday by design. */
+  scheduled: boolean
   firstDate: string
   lastDate: string
   values: Map<string, number>
+  /** Count series only: each day's event clock times (minutes after local midnight). */
+  times: Map<string, number[]> | null
 }
 
 export type CorrelationDirection = 'a-to-b' | 'b-to-a' | 'same-day'
 export type CorrelationStrength = 'strong' | 'moderate' | 'mild'
+/** phi: yes/no against yes/no (Fisher exact test). rankit: everything else. */
+export type CorrelationMethod = 'phi' | 'rankit'
+export type Confidence = 'very likely' | 'likely' | 'possible'
 
-export interface CorrelationResult {
+interface FindingBase {
   id: string
-  /** Primary (cause when directional, otherwise first series). */
-  cause: Series
-  /** Secondary (effect when directional, otherwise second series). */
-  effect: Series
-  /** Pearson correlation coefficient (-1 to 1). */
-  r: number
-  /** Two-tailed p-value from Student's t-distribution. */
+  /** The test's p-value (analytic, or from surrogates for triggers). */
   pValue: number
-  /** Number of overlapping days used in the calculation. */
+  /** Benjamini-Hochberg adjusted p-value within the finding's family. */
+  qValue: number
+  confidence: Confidence
+  /** Days the finding is based on. */
   sampleSize: number
+  strength: CorrelationStrength
+  /** 0..1 effect size comparable across kinds (ranking, graph edge width). */
+  score: number
+  /** +1 when the effect rises with the cause (or condition), −1 when it falls. */
+  sign: 1 | -1
+}
+
+/** The other side's average on days with vs without the yes/no side. */
+export interface Contrast {
+  on: 'cause' | 'effect'
+  withMean: number
+  withoutMean: number
+  withDays: number
+  withoutDays: number
+}
+
+/** A day-level correlation between two series, same day or with the cause leading by lagDays. */
+export interface PairFinding extends FindingBase {
+  kind: 'pair'
+  cause: Series
+  effect: Series
+  /** Correlation coefficient (-1 to 1): phi for two yes/no series, otherwise rankit r. */
+  r: number
+  method: CorrelationMethod
   /** 0 for same-day association; >= 1 means `cause` precedes `effect` by `lagDays` days. */
   lagDays: number
   /** Whether temporal precedence established a probable cause -> effect direction. */
   isCausal: boolean
   direction: CorrelationDirection
-  strength: CorrelationStrength
+  /** The link mostly disappears once each series' weekday averages are removed. */
+  weekdayPattern: boolean
+  contrast: Contrast | null
 }
 
-interface PairStat {
-  r: number
-  pValue: number
-  n: number
+/** Effect events that follow cause events within hours (event coincidence analysis). */
+export interface TriggerFinding extends FindingBase {
+  kind: 'trigger'
+  cause: Series
+  effect: Series
+  windowMinutes: number
+  /** Share of cause events followed by an effect event within the window. */
+  triggerRate: number
+  /** Share of effect events preceded by a cause event within the window. */
+  precursorRate: number
+  causeEvents: number
+  effectEvents: number
+  /** Observed coincidences relative to day-shuffled surrogates. */
+  lift: number
 }
 
-// ---- Statistical helpers ---------------------------------------------------
-
-function logGamma(z: number): number {
-  const g = 7
-  const c = [
-    0.9999999999998099,
-    676.5203681218851,
-    -1259.1392167224028,
-    771.3234287776531,
-    -176.6150291621406,
-    12.507343278686905,
-    -0.13857109526572012,
-    9.984369578019572e-6,
-    1.5056327351493116e-7,
-  ]
-  if (z < 0.5) {
-    return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * z)) - logGamma(1 - z)
-  }
-  const x = z - 1
-  let sum = c[0]
-  for (let i = 1; i < g + 2; i++) sum += c[i] / (x + i)
-  const t = x + g + 0.5
-  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(sum)
+export interface GroupCondition {
+  series: Series
+  /** true: value above `threshold` (for yes/no: it happened). false: at or below. */
+  high: boolean
+  threshold: number
 }
 
-function betacf(a: number, b: number, x: number): number {
-  const MAXIT = 200
-  const EPS = 3e-7
-  const FPMIN = 1e-30
-  const qab = a + b
-  const qap = a + 1
-  const qam = a - 1
-  let c = 1
-  let d = 1 - (qab * x) / qap
-  if (Math.abs(d) < FPMIN) d = FPMIN
-  d = 1 / d
-  let h = d
-  for (let m = 1; m <= MAXIT; m++) {
-    const m2 = 2 * m
-    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2))
-    d = 1 + aa * d
-    if (Math.abs(d) < FPMIN) d = FPMIN
-    c = 1 + aa / c
-    if (Math.abs(c) < FPMIN) c = FPMIN
-    d = 1 / d
-    h *= d * c
-    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2))
-    d = 1 + aa * d
-    if (Math.abs(d) < FPMIN) d = FPMIN
-    c = 1 + aa / c
-    if (Math.abs(c) < FPMIN) c = FPMIN
-    d = 1 / d
-    const del = d * c
-    h *= del
-    if (Math.abs(del - 1) < EPS) break
-  }
-  return h
+export interface GroupCell {
+  days: number
+  /** Effect's average (share of days for yes/no) in this cell, in the effect's own units. */
+  mean: number
 }
 
-/** Regularized incomplete beta function I_x(a, b) for 0 <= x <= 1. */
-function regularizedBeta(a: number, b: number, x: number): number {
-  if (x <= 0) return 0
-  if (x >= 1) return 1
-  const bt = Math.exp(
-    logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x),
-  )
-  if (x < (a + 1) / (a + b + 2)) return (bt * betacf(a, b, x)) / a
-  return 1 - (bt * betacf(b, a, 1 - x)) / b
+/** Two conditions that together go with the effect more than either alone. */
+export interface GroupFinding extends FindingBase {
+  kind: 'group'
+  conditions: [GroupCondition, GroupCondition]
+  effect: Series
+  both: GroupCell
+  firstOnly: GroupCell
+  secondOnly: GroupCell
+  neither: GroupCell
+  /** |r| of "both conditions" against the effect, and of the better single condition. */
+  groupR: number
+  bestSingleR: number
 }
 
-/** Two-tailed p-value for Pearson r with n paired observations. */
-export function pearsonPValue(r: number, n: number): number {
-  if (n <= 2) return 1
-  const absR = Math.min(1, Math.abs(r))
-  if (absR >= 1 - 1e-12) return 0
-  if (absR === 0) return 1
-  const df = n - 2
-  const t2 = (df * absR * absR) / (1 - absR * absR)
-  return regularizedBeta(df / 2, 0.5, df / (df + t2))
-}
+export type CorrelationResult = PairFinding | TriggerFinding | GroupFinding
+export type LinkFinding = PairFinding | TriggerFinding
 
-/** Pearson r on paired arrays of equal length. Returns null when variance is zero or n < 3. */
-export function pearsonR(xs: number[], ys: number[]): number | null {
-  const n = xs.length
-  if (n !== ys.length || n < 3) return null
-  let sumX = 0
-  let sumY = 0
-  for (let i = 0; i < n; i++) {
-    sumX += xs[i]
-    sumY += ys[i]
-  }
-  const meanX = sumX / n
-  const meanY = sumY / n
-  let num = 0
-  let denX = 0
-  let denY = 0
-  for (let i = 0; i < n; i++) {
-    const dx = xs[i] - meanX
-    const dy = ys[i] - meanY
-    num += dx * dy
-    denX += dx * dx
-    denY += dy * dy
-  }
-  const den = Math.sqrt(denX * denY)
-  if (den === 0) return null
-  return Math.max(-1, Math.min(1, num / den))
-}
+export const isLinkFinding = (f: CorrelationResult): f is LinkFinding => f.kind !== 'group'
+
+/** Whether the finding has a time order (lagged pair or within-hours trigger). */
+export const isDirected = (f: LinkFinding): boolean => f.kind === 'trigger' || f.isCausal
 
 // ---- Series construction ---------------------------------------------------
 
+function seriesKind(item: Item): SeriesKind {
+  switch (item.type) {
+    case 'boolean':
+      return 'binary'
+    case 'timestamp':
+      return 'count'
+    case 'value':
+      return item.min !== null && item.max !== null ? 'bounded' : 'continuous'
+  }
+}
+
+function minutesAfterMidnight(iso: string): number {
+  const d = new Date(iso)
+  return d.getHours() * 60 + d.getMinutes()
+}
+
+function timesByDate(byDate: Map<string, Entry[]>, breakdown: Breakdown | null) {
+  const out = new Map<string, number[]>()
+  for (const [date, es] of byDate) {
+    const times = filterByBreakdown(es, breakdown)
+      .map((e) => minutesAfterMidnight(e.timestamp))
+      .sort((a, b) => a - b)
+    if (times.length > 0) out.set(date, times)
+  }
+  return out
+}
+
+/** First/last clock-time series for a timestamp item; one "time" series when it is logged once a day. */
+function timeOfDaySeries(base: Series, times: Map<string, number[]>): Series[] {
+  if (times.size < MIN_CORRELATION_DAYS) return []
+  const singles = [...times.values()].filter((t) => t.length === 1).length
+  const features: TimeFeature[] =
+    singles / times.size >= SINGLE_EVENT_SHARE ? ['time'] : ['first', 'last']
+  return features.map((feature) => {
+    const values = new Map<string, number>()
+    for (const [date, t] of times) values.set(date, feature === 'last' ? t[t.length - 1] : t[0])
+    return {
+      ...base,
+      key: `${base.itemId}@${feature}`,
+      label: `${base.itemName} (${feature === 'time' ? 'time' : `${feature} time`})`,
+      kind: 'timeOfDay',
+      unit: '',
+      timeFeature: feature,
+      values,
+      times: null,
+    }
+  })
+}
+
 /**
- * Builds one daily-value series per enabled item, plus one per sub-category breakdown.
- * Each item is evaluated only across its own active span [firstEntryDate, lastEntryDate]
- * so staggered start/end dates do not inject artificial zeros.
+ * Builds one daily-value series per enabled item, plus one per sub-category
+ * breakdown and, for timestamp items, clock-time series. Each item is evaluated
+ * only across its own active span [firstEntryDate, lastEntryDate] so staggered
+ * start/end dates do not inject artificial zeros.
  */
 export function buildAllSeries(items: Item[], entries: Entry[], settings: Settings): Series[] {
   const grouped = groupEntriesByItemAndDate(entries)
@@ -175,11 +235,11 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
 
   for (const item of items) {
     if (!item.enabled) continue
-    const byDate = grouped.get(item.id)
+    const byDate = grouped.get(item.id) ?? new Map<string, Entry[]>()
     const scheduled = hasSchedule(item)
-    if ((!byDate || byDate.size === 0) && !scheduled) continue
+    if (byDate.size === 0 && !scheduled) continue
 
-    const dates = byDate ? [...byDate.keys()].sort() : []
+    const dates = [...byDate.keys()].sort()
     let firstDate = dates[0] ?? ''
     let lastDate = dates[dates.length - 1] ?? ''
     if (scheduled) {
@@ -190,97 +250,291 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
       lastDate = lastDate ? (today > lastDate ? today : lastDate) : today
     }
     const span = dayRange(firstDate, lastDate)
+    const kind = seriesKind(item)
 
     const buildMap = (breakdown: Breakdown | null): Map<string, number> => {
       const map = new Map<string, number>()
       for (const date of span) {
-        const es = filterByBreakdown(byDate?.get(date) ?? [], breakdown)
+        const es = filterByBreakdown(byDate.get(date) ?? [], breakdown)
         const v = dailyValue(item, es, date, settings, breakdown === null)
         if (v !== null) map.set(date, v)
       }
       return map
     }
 
-    out.push({
+    const base: Series = {
       key: item.id,
       itemId: item.id,
       label: item.name,
       itemName: item.name,
+      kind,
+      unit: item.unit,
       source: item.source,
       healthKey: item.healthKey,
       role: item.role,
       breakdown: null,
+      timeFeature: null,
+      scheduled,
       firstDate,
       lastDate,
       values: buildMap(null),
-    })
+      times: kind === 'count' ? timesByDate(byDate, null) : null,
+    }
+    out.push(base)
 
     for (const b of breakdownsOf(item)) {
       out.push({
+        ...base,
         key: `${item.id}::${b.category}::${b.option}`,
-        itemId: item.id,
         label: `${item.name} (${breakdownLabel(b)})`,
-        itemName: item.name,
-        source: item.source,
-        healthKey: item.healthKey,
-        role: item.role,
         breakdown: b,
-        firstDate,
-        lastDate,
+        scheduled: false,
         values: buildMap(b),
+        times: kind === 'count' ? timesByDate(byDate, b) : null,
       })
     }
+
+    if (base.times) out.push(...timeOfDaySeries(base, base.times))
   }
 
   return out
 }
 
-// ---- Lagged correlation & causal inference ---------------------------------
+// ---- Aligned tracks ---------------------------------------------------------
 
-/**
- * Evaluates Pearson r between `a[d]` and `b[d + lagDays]`.
- * Positive `lagDays` tests whether `a` precedes (and predicts) `b`.
- */
-function laggedStat(a: Series, b: Series, lagDays: number): PairStat | null {
+/** A series laid out on the run's shared day grid (NaN = no value that day). */
+export interface Track {
+  series: Series
+  values: Float64Array
+  firstIndex: number
+  lastIndex: number
+  /** Lag-1 autocorrelation over consecutive tracked days (0 when unknown). */
+  autocorr: number
+}
+
+interface Grid {
+  start: string
+  length: number
+  /** Weekday (0 = Sun) of day index 0. */
+  startWeekday: number
+}
+
+function buildGrid(series: Series[]): Grid | null {
+  if (series.length === 0) return null
+  let start = series[0].firstDate
+  let end = series[0].lastDate
+  for (const s of series) {
+    if (s.firstDate < start) start = s.firstDate
+    if (s.lastDate > end) end = s.lastDate
+  }
+  return { start, length: diffDays(start, end) + 1, startWeekday: parseDateKey(start).getDay() }
+}
+
+function lag1Autocorrelation(values: Float64Array): number {
   const xs: number[] = []
   const ys: number[] = []
-  for (const [dateA, valA] of a.values) {
-    const dateB = lagDays === 0 ? dateA : addDays(dateA, lagDays)
-    const valB = b.values.get(dateB)
-    if (valB === undefined) continue
-    xs.push(valA)
-    ys.push(valB)
+  for (let i = 0; i + 1 < values.length; i++) {
+    if (Number.isNaN(values[i]) || Number.isNaN(values[i + 1])) continue
+    xs.push(values[i])
+    ys.push(values[i + 1])
   }
-  if (xs.length < MIN_CORRELATION_DAYS) return null
-  const r = pearsonR(xs, ys)
+  return pearsonR(xs, ys) ?? 0
+}
+
+function toTrack(series: Series, grid: Grid): Track {
+  const values = new Float64Array(grid.length).fill(Number.NaN)
+  for (const [date, v] of series.values) values[diffDays(grid.start, date)] = v
+  return {
+    series,
+    values,
+    firstIndex: diffDays(grid.start, series.firstDate),
+    lastIndex: diffDays(grid.start, series.lastDate),
+    autocorr: lag1Autocorrelation(values),
+  }
+}
+
+/** Pairs x[i] with y[i + lag] wherever both have a value. */
+function aligned(x: Track, y: Track, lag: number): { xs: number[]; ys: number[] } {
+  const xs: number[] = []
+  const ys: number[] = []
+  const from = Math.max(x.firstIndex, y.firstIndex - lag)
+  const to = Math.min(x.lastIndex, y.lastIndex - lag)
+  for (let i = from; i <= to; i++) {
+    const a = x.values[i]
+    const b = y.values[i + lag]
+    if (Number.isNaN(a) || Number.isNaN(b)) continue
+    xs.push(a)
+    ys.push(b)
+  }
+  return { xs, ys }
+}
+
+// ---- Pair statistics --------------------------------------------------------
+
+interface LagStat {
+  r: number
+  p: number
+  q: number
+  n: number
+  method: CorrelationMethod
+}
+
+function splitSizes(values: number[]): [number, number] {
+  let yes = 0
+  for (const v of values) if (v > 0) yes++
+  return [yes, values.length - yes]
+}
+
+const hasBothSides = (values: number[]) => Math.min(...splitSizes(values)) >= MIN_SPLIT_DAYS
+
+/**
+ * Correlation of x[d] with y[d + lag]. Yes/no against yes/no uses phi with a
+ * Fisher exact test; everything else uses rankit r. Either way the t-test runs
+ * on an autocorrelation-adjusted sample size, because day-to-day carry-over
+ * makes unrelated series look correlated (Dean & Dunsmuir 2016).
+ */
+function lagStat(x: Track, y: Track, lag: number): LagStat | null {
+  const { xs, ys } = aligned(x, y, lag)
+  const n = xs.length
+  if (n < MIN_CORRELATION_DAYS) return null
+  const xBinary = x.series.kind === 'binary'
+  const yBinary = y.series.kind === 'binary'
+  if ((xBinary && !hasBothSides(xs)) || (yBinary && !hasBothSides(ys))) return null
+  const nEff = effectiveN(n, x.autocorr, y.autocorr)
+
+  if (xBinary && yBinary) {
+    const r = pearsonR(xs, ys)
+    if (r === null) return null
+    const table = [0, 0, 0, 0]
+    for (let i = 0; i < n; i++) table[(xs[i] > 0 ? 0 : 2) + (ys[i] > 0 ? 0 : 1)]++
+    const fisher = fisherExact(table[0], table[1], table[2], table[3])
+    return { r, p: Math.max(fisher, pearsonPValue(r, nEff)), q: 1, n, method: 'phi' }
+  }
+
+  const r = rankitR(xs, ys)
   if (r === null) return null
-  return { r, pValue: pearsonPValue(r, xs.length), n: xs.length }
+  return { r, p: pearsonPValue(r, nEff), q: 1, n, method: 'rankit' }
 }
 
-function isViable(stat: PairStat | null): stat is PairStat {
-  return stat !== null && Math.abs(stat.r) >= MIN_ABS_R && stat.pValue <= MAX_P_VALUE
+function isViable(stat: LagStat | null): stat is LagStat {
+  return stat !== null && Math.abs(stat.r) >= MIN_ABS_R && stat.q <= MAX_Q_VALUE
 }
 
-function strengthOf(r: number): CorrelationStrength {
-  const abs = Math.abs(r)
-  if (abs >= 0.7) return 'strong'
-  if (abs >= 0.5) return 'moderate'
+/** Short series: the analytic p-value must also hold up under a permutation test. */
+function holdsUpInSmallSample(stat: LagStat, x: Track, y: Track, lag: number, id: string): boolean {
+  if (stat.n >= SMALL_SAMPLE_DAYS) return true
+  const { xs, ys } = aligned(x, y, lag)
+  const statistic = stat.method === 'phi' ? pearsonR : rankitR
+  const p = permutationPValue(
+    xs,
+    ys,
+    (a, b) => statistic(a, b) ?? 0,
+    PERMUTATION_ROUNDS,
+    hashSeed(id),
+  )
+  return p <= CONFIRM_P
+}
+
+/**
+ * A lead/lag only counts once the cause's own autocorrelation is filtered out
+ * of both series (prewhitening) and the same-signed correlation remains.
+ */
+function survivesPrewhitening(cause: Track, effect: Track, lag: number, r: number): boolean {
+  const phi = cause.autocorr
+  const xs: number[] = []
+  const ys: number[] = []
+  const from = Math.max(cause.firstIndex + 1, effect.firstIndex - lag + 1)
+  const to = Math.min(cause.lastIndex, effect.lastIndex - lag)
+  for (let i = from; i <= to; i++) {
+    const x = cause.values[i]
+    const xPrev = cause.values[i - 1]
+    const y = effect.values[i + lag]
+    const yPrev = effect.values[i + lag - 1]
+    if (Number.isNaN(x) || Number.isNaN(xPrev) || Number.isNaN(y) || Number.isNaN(yPrev)) continue
+    xs.push(x - phi * xPrev)
+    ys.push(y - phi * yPrev)
+  }
+  if (xs.length < MIN_CORRELATION_DAYS) return false
+  const rp = rankitR(xs, ys)
+  return rp !== null && Math.sign(rp) === Math.sign(r) && pearsonPValue(rp, xs.length) <= CONFIRM_P
+}
+
+function weekdayAdjusted(track: Track, grid: Grid): Float64Array {
+  const sums = new Array<number>(7).fill(0)
+  const counts = new Array<number>(7).fill(0)
+  track.values.forEach((v, i) => {
+    if (Number.isNaN(v)) return
+    const w = (grid.startWeekday + i) % 7
+    sums[w] += v
+    counts[w]++
+  })
+  return track.values.map((v, i) => {
+    const w = (grid.startWeekday + i) % 7
+    return Number.isNaN(v) ? v : v - sums[w] / counts[w]
+  })
+}
+
+/** True when removing each series' weekday averages leaves no meaningful link. */
+function isWeekdayPattern(
+  cause: Track,
+  effect: Track,
+  lag: number,
+  adjusted: (t: Track) => Float64Array,
+): boolean {
+  const scheduled = cause.series.scheduled || effect.series.scheduled
+  const raw = aligned(cause, effect, lag)
+  if (raw.xs.length < (scheduled ? WEEKDAY_CHECK_DAYS_SCHEDULED : WEEKDAY_CHECK_DAYS)) return false
+  const r0 = pearsonR(raw.xs, raw.ys)
+  if (r0 === null) return false
+  const ac: Track = { ...cause, values: adjusted(cause) }
+  const ae: Track = { ...effect, values: adjusted(effect) }
+  const pairs = aligned(ac, ae, lag)
+  const ra = pearsonR(pairs.xs, pairs.ys)
+  if (ra === null) return true
+  // Relative, not against MIN_ABS_R: removing 7 weekday means always costs a little,
+  // which would flag every borderline link.
+  return Math.sign(ra) !== Math.sign(r0) || Math.abs(ra) < Math.abs(r0) * WEEKDAY_KEEP_SHARE
+}
+
+function contrastOf(cause: Track, effect: Track, lag: number): Contrast | null {
+  const on = cause.series.kind === 'binary' ? 'cause' : effect.series.kind === 'binary' ? 'effect' : null
+  if (!on) return null
+  const { xs, ys } = aligned(cause, effect, lag)
+  const flag = on === 'cause' ? xs : ys
+  const other = on === 'cause' ? ys : xs
+  let withSum = 0
+  let withDays = 0
+  let withoutSum = 0
+  let withoutDays = 0
+  flag.forEach((f, i) => {
+    if (f > 0) {
+      withSum += other[i]
+      withDays++
+    } else {
+      withoutSum += other[i]
+      withoutDays++
+    }
+  })
+  if (withDays === 0 || withoutDays === 0) return null
+  return {
+    on,
+    withMean: withSum / withDays,
+    withoutMean: withoutSum / withoutDays,
+    withDays,
+    withoutDays,
+  }
+}
+
+function strengthOf(score: number): CorrelationStrength {
+  if (score >= 0.7) return 'strong'
+  if (score >= 0.5) return 'moderate'
   return 'mild'
 }
 
-interface BestLag {
-  lag: number
-  stat: PairStat
-}
-
-function pickBestForwardLag(a: Series, b: Series, maxLag: number): BestLag | null {
-  let best: BestLag | null = null
-  for (let lag = 1; lag <= maxLag; lag++) {
-    const stat = laggedStat(a, b, lag)
-    if (!isViable(stat)) continue
-    if (!best || Math.abs(stat.r) > Math.abs(best.stat.r)) best = { lag, stat }
-  }
-  return best
+export function confidenceOf(q: number): Confidence {
+  if (q < 0.01) return 'very likely'
+  if (q < 0.05) return 'likely'
+  return 'possible'
 }
 
 // ---- Obvious & disallowed pair filtering ----------------------------------
@@ -288,6 +542,27 @@ function pickBestForwardLag(a: Series, b: Series, maxLag: number): BestLag | nul
 /** Order-independent canonical key for a pair of series. */
 export function correlationPairKey(keyA: string, keyB: string): string {
   return keyA < keyB ? JSON.stringify([keyA, keyB]) : JSON.stringify([keyB, keyA])
+}
+
+/** Key of a group's conditions, used as one side of its disallow pair key. */
+export function groupConditionsKey(a: Series, b: Series): string {
+  return [a.key, b.key].sort().join(' + ')
+}
+
+/** The key stored when the user disallows a finding. */
+export function findingPairKey(f: CorrelationResult): string {
+  if (f.kind === 'group') {
+    return correlationPairKey(groupConditionsKey(f.conditions[0].series, f.conditions[1].series), f.effect.key)
+  }
+  return correlationPairKey(f.cause.key, f.effect.key)
+}
+
+/** Labels shown for a disallowed finding in Settings. */
+export function findingLabels(f: CorrelationResult): [string, string] {
+  if (f.kind === 'group') {
+    return [`${f.conditions[0].series.label} + ${f.conditions[1].series.label}`, f.effect.label]
+  }
+  return [f.cause.label, f.effect.label]
 }
 
 /**
@@ -317,6 +592,7 @@ const NAME_ALIAS_GROUPS: readonly (readonly [string, RegExp])[] = [
 ]
 
 function canonicalConcept(s: Series): string | null {
+  if (s.timeFeature) return null
   if (s.healthKey) return s.healthKey
   const name = s.itemName.trim()
   for (const [concept, re] of NAME_ALIAS_GROUPS) {
@@ -333,10 +609,273 @@ export function isObviousPair(a: Series, b: Series): boolean {
   return OBVIOUS_HEALTH_SET.has(correlationPairKey(ca, cb))
 }
 
+/** Can `a` and `b` be compared at all (different items, compatible roles, not filtered)? */
+function comparable(a: Series, b: Series, disallowed: Set<string>): boolean {
+  // Never an item against its own breakdowns, clock times, or two views of the same item.
+  if (a.itemId === b.itemId) return false
+  // Two causes or two effects cannot be correlated.
+  if (a.role === 'cause' && b.role === 'cause') return false
+  if (a.role === 'effect' && b.role === 'effect') return false
+  if (isObviousPair(a, b)) return false
+  return !disallowed.has(correlationPairKey(a.key, b.key))
+}
+
+const canLead = (cause: Series, effect: Series) => cause.role !== 'effect' && effect.role !== 'cause'
+
+// ---- Day-level pairs -------------------------------------------------------
+
+interface PairCandidate {
+  a: Track
+  b: Track
+  same: LagStat | null
+  aToB: (LagStat | null)[]
+  bToA: (LagStat | null)[]
+}
+
+function pairFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): PairFinding[] {
+  const candidates: PairCandidate[] = []
+  const family: LagStat[] = []
+  const lags = Array.from({ length: MAX_LAG_DAYS }, (_, i) => i + 1)
+
+  for (let i = 0; i < tracks.length; i++) {
+    for (let j = i + 1; j < tracks.length; j++) {
+      const a = tracks[i]
+      const b = tracks[j]
+      if (!comparable(a.series, b.series, disallowed)) continue
+      const c: PairCandidate = {
+        a,
+        b,
+        same: lagStat(a, b, 0),
+        aToB: canLead(a.series, b.series) ? lags.map((lag) => lagStat(a, b, lag)) : [],
+        bToA: canLead(b.series, a.series) ? lags.map((lag) => lagStat(b, a, lag)) : [],
+      }
+      for (const s of [c.same, ...c.aToB, ...c.bToA]) if (s) family.push(s)
+      candidates.push(c)
+    }
+  }
+
+  const qs = benjaminiHochberg(family.map((s) => s.p))
+  family.forEach((s, k) => (s.q = qs[k]))
+
+  const adjustedCache = new Map<Track, Float64Array>()
+  const adjusted = (t: Track) => {
+    let v = adjustedCache.get(t)
+    if (!v) adjustedCache.set(t, (v = weekdayAdjusted(t, grid)))
+    return v
+  }
+
+  const results: PairFinding[] = []
+  for (const { a, b, same, aToB, bToA } of candidates) {
+    const bestLag = (cause: Track, effect: Track, stats: (LagStat | null)[]) => {
+      let best: { lag: number; stat: LagStat } | null = null
+      stats.forEach((stat, k) => {
+        const lag = k + 1
+        if (!isViable(stat)) return
+        if (best && Math.abs(stat.r) <= Math.abs(best.stat.r)) return
+        if (!survivesPrewhitening(cause, effect, lag, stat.r)) return
+        if (!holdsUpInSmallSample(stat, cause, effect, lag, `${cause.series.key}->${effect.series.key}@${lag}`)) {
+          return
+        }
+        best = { lag, stat }
+      })
+      return best as { lag: number; stat: LagStat } | null
+    }
+
+    const sameOk =
+      isViable(same) && holdsUpInSmallSample(same, a, b, 0, `${a.series.key}<->${b.series.key}`)
+    const viableSame = sameOk ? same : null
+    const ab = bestLag(a, b, aToB)
+    const ba = bestLag(b, a, bToA)
+    if (!viableSame && !ab && !ba) continue
+
+    const r0 = viableSame ? Math.abs(viableSame.r) : 0
+    const rAB = ab ? Math.abs(ab.stat.r) : 0
+    const rBA = ba ? Math.abs(ba.stat.r) : 0
+
+    // Establish cause -> effect when a forward lag is viable, beats the reverse lag
+    // by at least CAUSAL_MARGIN (or reverse isn't viable), and is at least as strong
+    // as same-day (or same-day isn't viable).
+    const abBeatsBa = ab !== null && (!ba || rAB >= rBA + CAUSAL_MARGIN)
+    const baBeatsAb = ba !== null && (!ab || rBA >= rAB + CAUSAL_MARGIN)
+
+    let pick: { cause: Track; effect: Track; stat: LagStat; lag: number; direction: CorrelationDirection } | null =
+      null
+    if (abBeatsBa && ab && (!viableSame || rAB >= r0)) {
+      pick = { cause: a, effect: b, stat: ab.stat, lag: ab.lag, direction: 'a-to-b' }
+    } else if (baBeatsAb && ba && (!viableSame || rBA >= r0)) {
+      pick = { cause: b, effect: a, stat: ba.stat, lag: ba.lag, direction: 'b-to-a' }
+    } else if (viableSame) {
+      const flip = b.series.role === 'cause' || a.series.role === 'effect'
+      pick = {
+        cause: flip ? b : a,
+        effect: flip ? a : b,
+        stat: viableSame,
+        lag: 0,
+        direction: 'same-day',
+      }
+    } else if (abBeatsBa && ab) {
+      pick = { cause: a, effect: b, stat: ab.stat, lag: ab.lag, direction: 'a-to-b' }
+    } else if (baBeatsAb && ba) {
+      pick = { cause: b, effect: a, stat: ba.stat, lag: ba.lag, direction: 'b-to-a' }
+    }
+    if (!pick) continue
+
+    const { cause, effect, stat, lag, direction } = pick
+    const score = Math.abs(stat.r)
+    results.push({
+      kind: 'pair',
+      id:
+        lag === 0
+          ? `${cause.series.key}<->${effect.series.key}@0`
+          : `${cause.series.key}->${effect.series.key}@${lag}`,
+      cause: cause.series,
+      effect: effect.series,
+      r: stat.r,
+      method: stat.method,
+      pValue: stat.p,
+      qValue: stat.q,
+      confidence: confidenceOf(stat.q),
+      sampleSize: stat.n,
+      lagDays: lag,
+      isCausal: lag > 0,
+      direction,
+      strength: strengthOf(score),
+      score,
+      sign: stat.r > 0 ? 1 : -1,
+      weekdayPattern: isWeekdayPattern(cause, effect, lag, adjusted),
+      contrast: contrastOf(cause, effect, lag),
+    })
+  }
+  return results
+}
+
+// ---- Within-hours triggers --------------------------------------------------
+
+function dayTimes(track: Track, grid: Grid): DayTimes {
+  const out = new Map<number, number[]>()
+  for (const [date, times] of track.series.times ?? []) out.set(diffDays(grid.start, date), times)
+  return out
+}
+
+function triggerFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): TriggerFinding[] {
+  const eventTracks = tracks.filter((t) => t.series.times !== null)
+  const timesOf = new Map(eventTracks.map((t) => [t, dayTimes(t, grid)]))
+
+  interface Test {
+    cause: Track
+    effect: Track
+    days: number
+    stats: NonNullable<ReturnType<typeof eventCoincidence>>
+    q: number
+  }
+  const tests: Test[] = []
+  for (const cause of eventTracks) {
+    for (const effect of eventTracks) {
+      if (cause === effect || !comparable(cause.series, effect.series, disallowed)) continue
+      if (!canLead(cause.series, effect.series)) continue
+      const from = Math.max(cause.firstIndex, effect.firstIndex)
+      const to = Math.min(cause.lastIndex, effect.lastIndex)
+      if (to - from + 1 < MIN_CORRELATION_DAYS) continue
+      const days = Array.from({ length: to - from + 1 }, (_, i) => from + i)
+      const stats = eventCoincidence(
+        timesOf.get(cause) ?? new Map(),
+        timesOf.get(effect) ?? new Map(),
+        days,
+        TRIGGER_WINDOW_MINUTES,
+        hashSeed(`${cause.series.key}=>${effect.series.key}`),
+      )
+      if (!stats || stats.causeEvents < MIN_TRIGGER_EVENTS || stats.effectEvents < MIN_TRIGGER_EVENTS) {
+        continue
+      }
+      tests.push({ cause, effect, days: days.length, stats, q: 1 })
+    }
+  }
+
+  const qs = benjaminiHochberg(tests.map((t) => t.stats.pValue))
+  tests.forEach((t, k) => (t.q = qs[k]))
+
+  // One finding per unordered pair: the better-supported direction.
+  const best = new Map<string, Test>()
+  for (const t of tests) {
+    const s = t.stats
+    const triggerRate = s.triggered / s.causeEvents
+    const precursorRate = s.coincidences / s.effectEvents
+    if (t.q > MAX_Q_VALUE || s.lift < MIN_TRIGGER_LIFT || s.coincidences < MIN_SPLIT_DAYS) continue
+    if (Math.max(triggerRate, precursorRate) < MIN_TRIGGER_RATE) continue
+    const key = correlationPairKey(t.cause.series.key, t.effect.series.key)
+    const prev = best.get(key)
+    if (!prev || t.q < prev.q || (t.q === prev.q && s.lift > prev.stats.lift)) best.set(key, t)
+  }
+
+  return [...best.values()].map(({ cause, effect, days, stats: s, q }) => {
+    const triggerRate = s.triggered / s.causeEvents
+    const precursorRate = s.coincidences / s.effectEvents
+    return {
+      kind: 'trigger',
+      id: `${cause.series.key}=>${effect.series.key}@${TRIGGER_WINDOW_MINUTES}m`,
+      cause: cause.series,
+      effect: effect.series,
+      windowMinutes: TRIGGER_WINDOW_MINUTES,
+      triggerRate,
+      precursorRate,
+      causeEvents: s.causeEvents,
+      effectEvents: s.effectEvents,
+      lift: s.lift,
+      pValue: s.pValue,
+      qValue: q,
+      confidence: confidenceOf(q),
+      sampleSize: days,
+      strength: s.lift >= 3 ? 'strong' : s.lift >= 2 ? 'moderate' : 'mild',
+      score: Math.max(triggerRate, precursorRate),
+      sign: 1,
+    }
+  })
+}
+
+// ---- Orchestration -----------------------------------------------------------
+
+const CONFIDENCE_RANK: Record<Confidence, number> = { 'very likely': 0, likely: 1, possible: 2 }
+
+function involvesManual(f: CorrelationResult): boolean {
+  if (f.kind === 'group') {
+    return f.effect.source === 'manual' || f.conditions.some((c) => c.series.source === 'manual')
+  }
+  return f.cause.source === 'manual' || f.effect.source === 'manual'
+}
+
+const itemPairKey = (a: Series, b: Series) => [a.itemId, b.itemId].sort().join('|')
+
 /**
- * Computes all viable correlations across enabled items and their breakdowns,
- * establishing probable cause-and-effect via temporal precedence (1..MAX_LAG_DAYS)
- * when one direction clearly dominates the reverse and same-day association.
+ * First/last clock times of the same items restate one link several times, so
+ * only the strongest time-of-day variant per pair of items is kept. Same-day
+ * clock time vs clock time is dropped when a trigger between the two items
+ * already explains it (Y comes a little after X, so their times move together).
+ */
+function collapseTimeVariants(pairs: PairFinding[], triggers: TriggerFinding[]): PairFinding[] {
+  const triggered = new Set(triggers.map((t) => itemPairKey(t.cause, t.effect)))
+  const best = new Map<string, PairFinding>()
+  const out: PairFinding[] = []
+  for (const f of pairs) {
+    const timeSides = Number(f.cause.kind === 'timeOfDay') + Number(f.effect.kind === 'timeOfDay')
+    if (timeSides === 0) {
+      out.push(f)
+      continue
+    }
+    const key = itemPairKey(f.cause, f.effect)
+    if (timeSides === 2 && f.lagDays === 0 && triggered.has(key)) continue
+    const kept = best.get(key)
+    if (!kept || f.score > kept.score || (f.score === kept.score && f.qValue < kept.qValue)) {
+      best.set(key, f)
+    }
+  }
+  return [...out, ...best.values()]
+}
+
+/**
+ * Computes every finding across enabled items and their derived series:
+ * day-level pairs (same day or lagged 1..MAX_LAG_DAYS), within-hours triggers
+ * between timestamp items, and groups of two conditions that predict an effect
+ * better together. Each family is controlled for false discoveries separately.
  */
 export function computeCorrelations(
   items: Item[],
@@ -344,123 +883,38 @@ export function computeCorrelations(
   settings: Settings,
 ): CorrelationResult[] {
   const allSeries = buildAllSeries(items, entries, settings)
+  const grid = buildGrid(allSeries)
+  if (!grid) return []
+  const tracks = allSeries.map((s) => toTrack(s, grid))
   const disallowed = new Set(settings.disallowedCorrelations.map((d) => d.pairKey))
-  const results: CorrelationResult[] = []
 
-  for (let i = 0; i < allSeries.length; i++) {
-    const a = allSeries[i]
-    for (let j = i + 1; j < allSeries.length; j++) {
-      const b = allSeries[j]
-      // Do not correlate an item with its own breakdown or two breakdowns of the same item.
-      if (a.itemId === b.itemId) continue
-      // Two causes or two effects cannot be correlated.
-      if (a.role === 'cause' && b.role === 'cause') continue
-      if (a.role === 'effect' && b.role === 'effect') continue
-      if (isObviousPair(a, b)) continue
-      if (disallowed.has(correlationPairKey(a.key, b.key))) continue
+  const triggers = triggerFindings(tracks, grid, disallowed)
+  const results: CorrelationResult[] = [
+    ...collapseTimeVariants(pairFindings(tracks, grid, disallowed), triggers),
+    ...triggers,
+    ...findGroupFindings(tracks, {
+      maxQ: MAX_Q_VALUE,
+      minAbsR: MIN_ABS_R,
+      confidenceOf,
+      isRedundant: isObviousPair,
+      isDisallowed: (a, b, effect) =>
+        disallowed.has(correlationPairKey(groupConditionsKey(a, b), effect.key)),
+    }),
+  ]
 
-      const canABeCause = a.role !== 'effect' && b.role !== 'cause'
-      const canBBeCause = b.role !== 'effect' && a.role !== 'cause'
-
-      const sameDay = laggedStat(a, b, 0)
-      const aToB = canABeCause ? pickBestForwardLag(a, b, MAX_LAG_DAYS) : null
-      const bToA = canBBeCause ? pickBestForwardLag(b, a, MAX_LAG_DAYS) : null
-
-      const viableSame = isViable(sameDay) ? sameDay : null
-      if (!viableSame && !aToB && !bToA) continue
-
-      const r0 = viableSame ? Math.abs(viableSame.r) : 0
-      const rAB = aToB ? Math.abs(aToB.stat.r) : 0
-      const rBA = bToA ? Math.abs(bToA.stat.r) : 0
-
-      // Establish cause -> effect when a forward lag is viable, beats the reverse lag
-      // by at least CAUSAL_MARGIN (or reverse isn't viable), and is at least as strong
-      // as same-day (or same-day isn't viable).
-      const abBeatsBa = aToB !== null && (!bToA || rAB >= rBA + CAUSAL_MARGIN)
-      const baBeatsAb = bToA !== null && (!aToB || rBA >= rAB + CAUSAL_MARGIN)
-
-      let chosen: CorrelationResult | null = null
-
-      if (abBeatsBa && aToB && (!viableSame || rAB >= r0)) {
-        chosen = {
-          id: `${a.key}->${b.key}@${aToB.lag}`,
-          cause: a,
-          effect: b,
-          r: aToB.stat.r,
-          pValue: aToB.stat.pValue,
-          sampleSize: aToB.stat.n,
-          lagDays: aToB.lag,
-          isCausal: true,
-          direction: 'a-to-b',
-          strength: strengthOf(aToB.stat.r),
-        }
-      } else if (baBeatsAb && bToA && (!viableSame || rBA >= r0)) {
-        chosen = {
-          id: `${b.key}->${a.key}@${bToA.lag}`,
-          cause: b,
-          effect: a,
-          r: bToA.stat.r,
-          pValue: bToA.stat.pValue,
-          sampleSize: bToA.stat.n,
-          lagDays: bToA.lag,
-          isCausal: true,
-          direction: 'b-to-a',
-          strength: strengthOf(bToA.stat.r),
-        }
-      } else if (viableSame) {
-        const flip = b.role === 'cause' || a.role === 'effect'
-        const first = flip ? b : a
-        const second = flip ? a : b
-        chosen = {
-          id: `${first.key}<->${second.key}@0`,
-          cause: first,
-          effect: second,
-          r: viableSame.r,
-          pValue: viableSame.pValue,
-          sampleSize: viableSame.n,
-          lagDays: 0,
-          isCausal: false,
-          direction: 'same-day',
-          strength: strengthOf(viableSame.r),
-        }
-      } else if (abBeatsBa && aToB) {
-        chosen = {
-          id: `${a.key}->${b.key}@${aToB.lag}`,
-          cause: a,
-          effect: b,
-          r: aToB.stat.r,
-          pValue: aToB.stat.pValue,
-          sampleSize: aToB.stat.n,
-          lagDays: aToB.lag,
-          isCausal: true,
-          direction: 'a-to-b',
-          strength: strengthOf(aToB.stat.r),
-        }
-      } else if (baBeatsAb && bToA) {
-        chosen = {
-          id: `${b.key}->${a.key}@${bToA.lag}`,
-          cause: b,
-          effect: a,
-          r: bToA.stat.r,
-          pValue: bToA.stat.pValue,
-          sampleSize: bToA.stat.n,
-          lagDays: bToA.lag,
-          isCausal: true,
-          direction: 'b-to-a',
-          strength: strengthOf(bToA.stat.r),
-        }
-      }
-
-      if (chosen) results.push(chosen)
-    }
-  }
-
-  // Sort causal links first if comparable, then by |r| descending, then lower p-value.
+  // Most certain first; actionable (manual) links before Health-only ones, as users
+  // rate surprising and useful findings above merely strong ones (Jones & Kelly).
   results.sort((x, y) => {
-    const diff = Math.abs(y.r) - Math.abs(x.r)
+    const conf = CONFIDENCE_RANK[x.confidence] - CONFIDENCE_RANK[y.confidence]
+    if (conf !== 0) return conf
+    const weekdayX = x.kind === 'pair' && x.weekdayPattern ? 1 : 0
+    const weekdayY = y.kind === 'pair' && y.weekdayPattern ? 1 : 0
+    if (weekdayX !== weekdayY) return weekdayX - weekdayY
+    const manual = Number(involvesManual(y)) - Number(involvesManual(x))
+    if (manual !== 0) return manual
+    const diff = y.score - x.score
     if (Math.abs(diff) > 0.02) return diff
-    if (x.isCausal !== y.isCausal) return x.isCausal ? -1 : 1
-    return x.pValue - y.pValue
+    return x.qValue - y.qValue
   })
 
   return results

@@ -1,32 +1,20 @@
 import { useMemo, useState } from 'react'
 import { formatNumber } from '../lib/aggregate'
-import type { CorrelationResult } from '../lib/correlation'
-import { buildGraphLayout, NODE_RADIUS, shortNodeLabel } from '../lib/correlationGraph'
+import { isDirected, type CorrelationResult, type LinkFinding } from '../lib/correlation'
+import { buildGraphLayout, edgeBadge, NODE_RADIUS, shortNodeLabel } from '../lib/correlationGraph'
+import type { UnitSystem } from '../types'
+import { FindingCard } from './FindingCard'
 
 type Selection = { kind: 'node'; key: string } | { kind: 'edge'; id: string } | null
 
-function formatPValue(p: number): string {
-  if (p < 0.001) return '< 0.001'
-  return p.toFixed(3)
-}
-
-function describeLink(c: CorrelationResult): string {
-  const dir = c.r > 0 ? 'higher' : 'lower'
-  if (c.isCausal) {
-    const when = c.lagDays === 1 ? '1 day later' : `${c.lagDays} days later`
-    return `Higher ${c.cause.label} tends to be followed ${when} by ${dir} ${c.effect.label}.`
-  }
-  return c.r > 0
-    ? `${c.cause.label} and ${c.effect.label} tend to rise and fall together on the same day.`
-    : `${c.cause.label} and ${c.effect.label} tend to move in opposite directions on the same day.`
-}
-
 export function CorrelationGraph({
   results,
+  unitSystem,
   onDisallow,
   onOpenHistory,
 }: {
-  results: CorrelationResult[]
+  results: LinkFinding[]
+  unitSystem: UnitSystem
   onDisallow: (c: CorrelationResult) => void
   onOpenHistory: () => void
 }) {
@@ -112,13 +100,18 @@ export function CorrelationGraph({
 
           <g className="corr-edges">
             {layout.edges.map((e) => {
-              const pos = e.result.r > 0
+              const pos = e.result.sign > 0
+              const directed = isDirected(e.result)
               const active = isEdgeActive(e.id, e.sourceKey, e.targetKey)
               const isSelected = selection?.kind === 'edge' && selection.id === e.id
-              const strokeWidth = 1.75 + Math.abs(e.result.r) * 3.5
+              const strokeWidth = 1.75 + Math.min(1, e.result.score) * 3.5
               const d = `M ${e.x1} ${e.y1} Q ${e.cx} ${e.cy} ${e.x2} ${e.y2}`
-              const sign = pos ? '+' : '−'
-              const edgeLabel = `${e.result.cause.label} ${e.result.isCausal ? 'causes' : 'correlated with'} ${e.result.effect.label}, r equals ${sign}${formatNumber(Math.abs(e.result.r), 2)}`
+              const style =
+                e.result.kind === 'trigger' ? 'trigger' : e.result.isCausal ? 'causal' : 'same-day'
+              const edgeLabel =
+                e.result.kind === 'trigger'
+                  ? `${e.result.effect.label} often follows ${e.result.cause.label} within hours`
+                  : `${e.result.cause.label} ${directed ? 'is followed by' : 'goes with'} ${e.result.effect.label}, r equals ${pos ? '+' : '−'}${formatNumber(Math.abs(e.result.r), 2)}`
 
               return (
                 <g
@@ -142,33 +135,44 @@ export function CorrelationGraph({
                   <path d={d} className="corr-edge-hit" />
                   <path
                     d={d}
-                    className={`corr-edge ${pos ? 'pos' : 'neg'} ${e.result.isCausal ? 'causal' : 'same-day'}`}
+                    className={`corr-edge ${pos ? 'pos' : 'neg'} ${style}`}
                     strokeWidth={strokeWidth}
                     markerEnd={
-                      e.result.isCausal
-                        ? pos
-                          ? 'url(#corr-arrow-pos)'
-                          : 'url(#corr-arrow-neg)'
-                        : undefined
+                      directed ? (pos ? 'url(#corr-arrow-pos)' : 'url(#corr-arrow-neg)') : undefined
                     }
                   />
-                  <g transform={`translate(${e.labelX}, ${e.labelY})`}>
-                    <rect
-                      x={e.result.isCausal ? -15 : -10}
-                      y="-9"
-                      width={e.result.isCausal ? 30 : 20}
-                      height="18"
-                      rx="9"
-                      className={`corr-lag-bg ${pos ? 'pos' : 'neg'}`}
-                    />
-                    <text
-                      y="3.5"
-                      textAnchor="middle"
-                      className={`corr-lag-text ${pos ? 'pos' : 'neg'}`}
-                    >
-                      {e.result.isCausal ? `${sign}${e.result.lagDays}d` : sign}
-                    </text>
-                  </g>
+                </g>
+              )
+            })}
+          </g>
+
+          {/* Badges above every edge's wide hit path, so each one stays tappable. */}
+          <g className="corr-badges" aria-hidden>
+            {layout.edges.map((e) => {
+              const pos = e.result.sign > 0
+              const badge = edgeBadge(e.result)
+              const active = isEdgeActive(e.id, e.sourceKey, e.targetKey)
+              return (
+                <g
+                  key={e.id}
+                  className={`corr-edge-group ${active ? '' : 'dimmed'}`}
+                  transform={`translate(${e.labelX}, ${e.labelY})`}
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    toggleEdge(e.id)
+                  }}
+                >
+                  <rect
+                    x={badge.length > 1 ? -15 : -10}
+                    y="-9"
+                    width={badge.length > 1 ? 30 : 20}
+                    height="18"
+                    rx="9"
+                    className={`corr-lag-bg ${pos ? 'pos' : 'neg'}`}
+                  />
+                  <text y="3.5" textAnchor="middle" className={`corr-lag-text ${pos ? 'pos' : 'neg'}`}>
+                    {badge}
+                  </text>
                 </g>
               )
             })}
@@ -233,60 +237,26 @@ export function CorrelationGraph({
           <span className="corr-legend-item">
             <span className="corr-legend-line dashed" aria-hidden /> Same-day
           </span>
+          {results.some((r) => r.kind === 'trigger') && (
+            <span className="corr-legend-item">
+              <span className="corr-legend-line dotted" aria-hidden /> Within hours
+            </span>
+          )}
         </div>
       </section>
 
       {selectedEdge ? (
-        <section className="card corr-card" aria-live="polite">
-          <div className="row gap center-v corr-meta">
-            <span className={`pill ${selectedEdge.isCausal ? 'causal' : ''}`}>
-              {selectedEdge.isCausal
-                ? `Cause → Effect · ${selectedEdge.lagDays === 1 ? '1d lag' : `${selectedEdge.lagDays}d lag`}`
-                : 'Same-day link'}
-            </span>
-            <span className={`pill ${selectedEdge.r > 0 ? 'pos' : 'neg'}`}>
-              {selectedEdge.r > 0 ? '↗ Positive' : '↘ Negative'} ({selectedEdge.r > 0 ? '+' : '−'}
-              {formatNumber(Math.abs(selectedEdge.r), 2)})
-            </span>
-            <button
-              type="button"
-              className="btn small ghost"
-              style={{ marginLeft: 'auto' }}
-              onClick={() => setSelection(null)}
-            >
-              Clear
-            </button>
-          </div>
-          <h3 className="corr-title">
-            {selectedEdge.cause.label}
-            <span className="corr-arrow" aria-hidden>
-              {selectedEdge.isCausal ? ' → ' : ' ↔ '}
-            </span>
-            {selectedEdge.effect.label}
-          </h3>
-          <p className="muted small-text corr-desc">{describeLink(selectedEdge)}</p>
-          <div className="row gap center-v corr-footer">
-            <span className="muted small-text corr-stats">
-              r = {selectedEdge.r > 0 ? '+' : '−'}
-              {formatNumber(Math.abs(selectedEdge.r), 2)} · p {formatPValue(selectedEdge.pValue)} ·{' '}
-              {selectedEdge.sampleSize} days
-            </span>
-            <div className="row gap">
-              <button
-                type="button"
-                className="btn small ghost"
-                onClick={() => {
-                  onDisallow(selectedEdge)
-                  setSelection(null)
-                }}
-              >
-                Disallow
-              </button>
-              <button type="button" className="btn small ghost" onClick={onOpenHistory}>
-                History
-              </button>
-            </div>
-          </div>
+        <section aria-live="polite">
+          <FindingCard
+            finding={selectedEdge}
+            unitSystem={unitSystem}
+            onDisallow={(f) => {
+              onDisallow(f)
+              setSelection(null)
+            }}
+            onOpenHistory={onOpenHistory}
+            onClear={() => setSelection(null)}
+          />
         </section>
       ) : selectedNode ? (
         <section className="card stack-sm" aria-live="polite">
@@ -297,25 +267,23 @@ export function CorrelationGraph({
             </button>
           </div>
           <ul className="plain-list stack-sm">
-            {nodeConnections.map((c) => {
-              const sign = c.r > 0 ? '+' : '−'
-              return (
-                <li key={c.id} className="row gap center-v">
-                  <button
-                    type="button"
-                    className="btn small ghost grow"
-                    style={{ textAlign: 'left' }}
-                    onClick={() => setSelection({ kind: 'edge', id: c.id })}
-                  >
-                    {c.cause.label} {c.isCausal ? '→' : '↔'} {c.effect.label}
-                  </button>
-                  <span className={`pill ${c.r > 0 ? 'pos' : 'neg'}`}>
-                    {sign}
-                    {formatNumber(Math.abs(c.r), 2)}
-                  </span>
-                </li>
-              )
-            })}
+            {nodeConnections.map((c) => (
+              <li key={c.id} className="row gap center-v">
+                <button
+                  type="button"
+                  className="btn small ghost grow"
+                  style={{ textAlign: 'left' }}
+                  onClick={() => setSelection({ kind: 'edge', id: c.id })}
+                >
+                  {c.cause.label} {isDirected(c) ? '→' : '↔'} {c.effect.label}
+                </button>
+                <span className={`pill ${c.sign > 0 ? 'pos' : 'neg'}`}>
+                  {c.kind === 'trigger'
+                    ? `${formatNumber(c.lift, 1)}×`
+                    : `${c.sign > 0 ? '+' : '−'}${formatNumber(Math.abs(c.r), 2)}`}
+                </span>
+              </li>
+            ))}
           </ul>
         </section>
       ) : (
