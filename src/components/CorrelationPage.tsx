@@ -124,6 +124,7 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
         matrix ? (
           <CorrelationMatrix
             matrix={matrix}
+            items={items}
             results={results}
             unitSystem={settings.unitSystem}
             onDisallow={disallow}

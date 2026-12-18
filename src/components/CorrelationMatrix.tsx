@@ -7,7 +7,7 @@ import {
 } from '../lib/correlation'
 import { shortNodeLabel } from '../lib/correlationGraph'
 import { formatPValue } from '../lib/correlationText'
-import type { UnitSystem } from '../types'
+import type { Item, UnitSystem } from '../types'
 import { FindingCard } from './FindingCard'
 
 const CELL = 34
@@ -24,12 +24,15 @@ const shortR = (r: number) => `${r < 0 ? '−' : ''}${Math.abs(r).toFixed(2).rep
  */
 export function CorrelationMatrix({
   matrix,
+  items,
   results,
   unitSystem,
   onDisallow,
   onOpenHistory,
 }: {
   matrix: Matrix
+  /** Every item, so the picker also lists ones the matrix cannot compare yet. */
+  items: Item[]
   results: CorrelationResult[]
   unitSystem: UnitSystem
   onDisallow: (f: CorrelationResult) => void
@@ -53,6 +56,11 @@ export function CorrelationMatrix({
       matrix.series.some((s) => s.source === 'health'),
     [matrix.series],
   )
+  // Items the matrix has no column for (too little overlapping data, or no entries yet).
+  const unavailable = useMemo(() => {
+    const inMatrix = new Set(matrix.series.map((s) => s.key))
+    return items.filter((i) => i.enabled && !inMatrix.has(i.id))
+  }, [items, matrix.series])
 
   const toggleItem = (key: string) => {
     setExcluded((prev) => {
@@ -166,6 +174,17 @@ export function CorrelationMatrix({
                   </button>
                 )
               })}
+              {unavailable.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  disabled
+                  className="corr-matrix-chip"
+                  title="Not enough overlapping days with other items yet"
+                >
+                  {i.name} · not enough data
+                </button>
+              ))}
             </div>
           </div>
         )}
