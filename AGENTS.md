@@ -31,7 +31,8 @@ src/
   components/              One file per page, plus BottomNav, TrackSheet (the "+" logging dialog; there is
                            no Track page), ItemCards, SignInScreen, PwaNotices. HealthPage lives inside
                            Settings > Google Health. CorrelationPage (list + CorrelationGraph) renders
-                           every finding kind through FindingCard.
+                           every finding kind through FindingCard; CorrelationMatrix is the third view
+                           (lower-triangle heatmap from computeCorrelationMatrix).
   state/app.ts             AppContext type, useApp(), errorMessage() (API errors -> human text)
   state/AppContext.tsx     AppProvider: all state + optimistic updates + Sheets persistence + Health sync
   lib/aggregate.ts         Pure: how entries roll up into one number per item per day

@@ -843,6 +843,78 @@ function involvesManual(f: CorrelationResult): boolean {
   return f.cause.source === 'manual' || f.effect.source === 'manual'
 }
 
+// ---- Correlation matrix ----------------------------------------------------
+
+export interface MatrixCell {
+  r: number
+  n: number
+  p: number
+  q: number
+  method: CorrelationMethod
+  /** Clears the same |r| and q bars a finding must (same-day, within the matrix's own tests). */
+  reliable: boolean
+}
+
+export interface CorrelationMatrix {
+  /** One series per item, most reliably linked first. */
+  series: Series[]
+  /** Lower triangle only: cells[row][col] exists for col < row. null = not comparable or too little data. */
+  cells: (MatrixCell | null)[][]
+}
+
+/**
+ * Same-day correlation of every item with every other, shown as a triangle:
+ * a full square would repeat each pair on both sides of the diagonal.
+ * Uses each item's overall daily value (no sub-category or clock-time variants)
+ * and the same statistics, filters and autocorrelation adjustment as findings.
+ */
+export function computeCorrelationMatrix(
+  items: Item[],
+  entries: Entry[],
+  settings: Settings,
+): CorrelationMatrix | null {
+  const all = buildAllSeries(items, entries, settings).filter((s) => s.key === s.itemId)
+  const grid = buildGrid(all)
+  if (!grid) return null
+  const tracks = all.map((s) => toTrack(s, grid))
+  const disallowed = new Set(settings.disallowedCorrelations.map((d) => d.pairKey))
+
+  // Stats are symmetric at lag 0, so each pair is computed once and shared by both orders.
+  const stats: (LagStat | null)[][] = tracks.map(() => tracks.map(() => null))
+  const family: LagStat[] = []
+  for (let i = 0; i < tracks.length; i++) {
+    for (let j = 0; j < i; j++) {
+      if (!comparable(tracks[i].series, tracks[j].series, disallowed)) continue
+      const s = lagStat(tracks[j], tracks[i], 0)
+      if (!s) continue
+      stats[i][j] = s
+      stats[j][i] = s
+      family.push(s)
+    }
+  }
+  const qs = benjaminiHochberg(family.map((s) => s.p))
+  family.forEach((s, k) => (s.q = qs[k]))
+
+  const reliableCount = (i: number) => stats[i].filter((s) => s && isViable(s)).length
+  const order = tracks
+    .map((_, i) => i)
+    .filter((i) => stats[i].some(Boolean))
+    .sort(
+      (a, b) =>
+        reliableCount(b) - reliableCount(a) ||
+        tracks[a].series.label.localeCompare(tracks[b].series.label),
+    )
+  if (order.length < 2) return null
+
+  const cells = order.map((i, row) =>
+    order.slice(0, row).map((j): MatrixCell | null => {
+      const s = stats[i][j]
+      return s ? { r: s.r, n: s.n, p: s.p, q: s.q, method: s.method, reliable: isViable(s) } : null
+    }),
+  )
+  return { series: order.map((i) => tracks[i].series), cells }
+}
+
 const itemPairKey = (a: Series, b: Series) => [a.itemId, b.itemId].sort().join('|')
 
 /**

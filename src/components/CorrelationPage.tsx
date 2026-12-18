@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
+  computeCorrelationMatrix,
   computeCorrelations,
   findingLabels,
   findingPairKey,
@@ -10,12 +11,14 @@ import {
 import type { Navigate } from '../nav'
 import { useApp } from '../state/app'
 import { CorrelationGraph } from './CorrelationGraph'
+import { CorrelationMatrix } from './CorrelationMatrix'
 import { FindingCard } from './FindingCard'
 
 const MIN_ITEMS = 2
 
 type Filter = 'all' | 'causal' | 'same-day' | 'groups'
-type ViewMode = 'list' | 'graph'
+type ViewMode = 'list' | 'graph' | 'matrix'
+const VIEW_LABELS: Record<ViewMode, string> = { list: 'List', graph: 'Graph', matrix: 'Matrix' }
 
 const FILTER_LABELS: Record<Filter, string> = {
   all: 'All',
@@ -55,6 +58,12 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
   const results = useMemo(
     () => computeCorrelations(items, entries, settings),
     [items, entries, settings],
+  )
+
+  // Only computed while the matrix is showing.
+  const matrix = useMemo(
+    () => (view === 'matrix' ? computeCorrelationMatrix(items, entries, settings) : null),
+    [view, items, entries, settings],
   )
 
   const trackedItems = new Set(entries.map((e) => e.itemId)).size
@@ -121,22 +130,18 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
         </div>
         <div className="row gap wrap">
           <div className="segmented" role="group" aria-label="Correlation view">
-            <button
-              type="button"
-              className={view === 'list' ? 'active' : ''}
-              onClick={() => setView('list')}
-            >
-              List
-            </button>
-            <button
-              type="button"
-              className={view === 'graph' ? 'active' : ''}
-              onClick={() => setView('graph')}
-            >
-              Graph
-            </button>
+            {(['list', 'graph', 'matrix'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                className={view === v ? 'active' : ''}
+                onClick={() => setView(v)}
+              >
+                {VIEW_LABELS[v]}
+              </button>
+            ))}
           </div>
-          {filters.length > 1 && (
+          {view !== 'matrix' && filters.length > 1 && (
             <div className="segmented" role="group" aria-label="Filter correlations">
               {(['all', ...filters] as Filter[]).map((f) => (
                 <button
@@ -153,7 +158,21 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
         </div>
       </div>
 
-      {view === 'graph' ? (
+      {view === 'matrix' ? (
+        matrix ? (
+          <CorrelationMatrix
+            matrix={matrix}
+            results={results}
+            unitSystem={settings.unitSystem}
+            onDisallow={disallow}
+            onOpenHistory={() => onNavigate('history')}
+          />
+        ) : (
+          <section className="card empty">
+            <p className="muted">Not enough overlapping days between two items to compare yet.</p>
+          </section>
+        )
+      ) : view === 'graph' ? (
         <>
           <CorrelationGraph
             results={visibleLinks}

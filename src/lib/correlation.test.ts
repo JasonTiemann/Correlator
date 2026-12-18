@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from './dates'
 import {
+  computeCorrelationMatrix,
   computeCorrelations,
   correlationPairKey,
   type CorrelationResult,
@@ -514,6 +515,54 @@ describe('computeCorrelations: groups', () => {
     expect(groups.every((g) => g.conditions.every((c) => !c.series.itemId.startsWith('noise')))).toBe(
       true,
     )
+  })
+})
+
+describe('computeCorrelationMatrix', () => {
+  const build = () => {
+    const mood = makeItem({ id: 'mood', name: 'Mood' })
+    const exercise = makeItem({ id: 'ex', name: 'Exercise', type: 'boolean' })
+    const noise = makeItem({ id: 'noise', name: 'Noise' })
+    const rand = seededRandom(11)
+    const entries: Entry[] = []
+    coinFlips(24, 1).forEach((didEx, i) => {
+      const date = addDays('2026-01-01', i)
+      entries.push(makeEntry('ex', date, didEx ? 1 : 0))
+      entries.push(makeEntry('mood', date, (didEx ? 8 : 4) + rand() * 0.5))
+      entries.push(makeEntry('noise', date, rand() * 10))
+    })
+    return { items: [mood, exercise, noise], entries }
+  }
+
+  it('is a lower triangle with each pair once, most reliably linked items first', () => {
+    const { items, entries } = build()
+    const m = computeCorrelationMatrix(items, entries, DEFAULT_SETTINGS)!
+    expect(m.series).toHaveLength(3)
+    expect(m.cells.map((row) => row.length)).toEqual([0, 1, 2])
+
+    const cellOf = (a: string, b: string) => {
+      const ia = m.series.findIndex((s) => s.itemId === a)
+      const ib = m.series.findIndex((s) => s.itemId === b)
+      return ia > ib ? m.cells[ia][ib] : m.cells[ib][ia]
+    }
+    expect(cellOf('mood', 'ex')?.reliable).toBe(true)
+    expect(cellOf('mood', 'ex')?.r).toBeGreaterThan(0.7)
+    expect(cellOf('mood', 'noise')?.reliable).toBe(false)
+    expect(['mood', 'ex']).toContain(m.series[0].itemId)
+    expect(m.series[2].itemId).toBe('noise')
+  })
+
+  it('leaves out disallowed pairs and returns null without comparable data', () => {
+    const { items, entries } = build()
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      disallowedCorrelations: [
+        { pairKey: correlationPairKey('mood', 'ex'), labelA: 'Mood', labelB: 'Exercise' },
+      ],
+    }
+    const m = computeCorrelationMatrix(items, entries, settings)!
+    expect(m.cells.flat().filter((c) => c?.reliable)).toHaveLength(0)
+    expect(computeCorrelationMatrix([], [], DEFAULT_SETTINGS)).toBeNull()
   })
 })
 

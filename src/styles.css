@@ -1800,6 +1800,92 @@ input[type='range'] {
 .corr-legend-swatch.neg {
   background: var(--corr-neg);
 }
+.corr-matrix-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem;
+}
+.corr-matrix-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.corr-matrix-svg {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  user-select: none;
+}
+.corr-matrix-label {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.corr-matrix-empty {
+  fill: none;
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+.corr-matrix-cell {
+  cursor: pointer;
+}
+.corr-matrix-cell rect {
+  stroke: transparent;
+  stroke-width: 1.5;
+}
+.corr-matrix-cell rect.pos {
+  fill: var(--corr-pos);
+}
+.corr-matrix-cell rect.neg {
+  fill: var(--corr-neg);
+}
+.corr-matrix-cell text {
+  fill: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.corr-matrix-cell.weak {
+  opacity: 0.5;
+}
+.corr-matrix-cell.weak text {
+  font-weight: 500;
+}
+.corr-matrix-cell.reliable rect {
+  stroke: var(--text);
+}
+.corr-matrix-cell:focus-visible {
+  outline: none;
+}
+.corr-matrix-cell:focus-visible rect,
+.corr-matrix-cell.selected rect {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.corr-matrix-cell.selected {
+  opacity: 1;
+}
+.corr-matrix-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.corr-matrix-swatch.pos {
+  background: var(--corr-pos);
+}
+.corr-matrix-swatch.neg {
+  background: var(--corr-neg);
+}
+.corr-matrix-swatch.reliable {
+  background: var(--corr-pos-soft);
+  border: 1.5px solid var(--text);
+}
+.corr-matrix-swatch.weak {
+  background: var(--corr-pos-soft);
+  opacity: 0.5;
+}
 .corr-legend-line {
   width: 16px;
   height: 0;
