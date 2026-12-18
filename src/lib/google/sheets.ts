@@ -338,6 +338,22 @@ export class SheetsStore {
   /** Brings an older spreadsheet's structure up to this app's version, one patch at a time. */
   private async migrateSchema(): Promise<void> {
     const api: MigrationApi = {
+      deleteColumns: async (tab, indexes) => {
+        const requests = [...new Set(indexes)]
+          // Highest first, so earlier deletions don't shift the later ones.
+          .sort((a, b) => b - a)
+          .map((i) => ({
+            deleteDimension: {
+              range: {
+                sheetId: this.sheetIds[tab as TabName],
+                dimension: 'COLUMNS',
+                startIndex: i,
+                endIndex: i + 1,
+              },
+            },
+          }))
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, { body: { requests } })
+      },
       deleteTab: async (title) => {
         const meta = await apiFetch<{ sheets: { properties: SheetProps }[] }>(
           'core',

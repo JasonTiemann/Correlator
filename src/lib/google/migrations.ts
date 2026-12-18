@@ -14,6 +14,45 @@ export interface MigrationApi {
   writeRange(range: string, values: (string | number | boolean)[][]): Promise<void>
   /** Deletes the tab with this title; does nothing if there is none. */
   deleteTab(title: string): Promise<void>
+  /** Deletes these 0-based columns of a tab (any order). */
+  deleteColumns(tab: string, indexes: number[]): Promise<void>
+}
+
+type Cell = string | number | boolean | null | undefined
+const text = (c: Cell) => (c === undefined || c === null ? '' : String(c).trim())
+const blank = (c: Cell) => text(c) === ''
+
+/**
+ * Columns with no key in row 2 that repeat a keyed column: same header, and
+ * wherever both have a value the values agree. The app only reads keyed
+ * columns, so these are stale copies (e.g. from an earlier layout) and just
+ * confuse anyone reading the sheet. Columns that differ are left alone.
+ * `rows` is the whole tab: row 1 labels, row 2 keys, days from row 3.
+ */
+export function keylessDuplicateColumns(rows: Cell[][], requireAgreement = true): number[] {
+  const labels = rows[0] ?? []
+  const keys = rows[1] ?? []
+  const width = Math.max(labels.length, keys.length, ...rows.map((r) => r.length))
+  const keyed = new Map<string, number[]>()
+  for (let c = 1; c < width; c++) {
+    const label = text(labels[c]).toLowerCase()
+    if (blank(keys[c]) || label === '') continue
+    keyed.set(label, [...(keyed.get(label) ?? []), c])
+  }
+  const out: number[] = []
+  for (let c = 1; c < width; c++) {
+    const label = text(labels[c]).toLowerCase()
+    if (!blank(keys[c]) || label === '') continue
+    const twins = keyed.get(label) ?? []
+    const isCopy =
+      twins.length > 0 &&
+      (!requireAgreement ||
+        twins.some((t) =>
+          rows.slice(2).every((r) => blank(r[c]) || blank(r[t]) || text(r[c]) === text(r[t])),
+        ))
+    if (isCopy) out.push(c)
+  }
+  return out
 }
 
 export interface Migration {
@@ -43,6 +82,25 @@ export const MIGRATIONS: Migration[] = [
       if (days.some((r) => r[0] !== undefined && r[0] !== null && String(r[0]) !== '')) {
         await api.deleteTab('Entries (old)')
       }
+    },
+  },
+  {
+    version: 3,
+    description: 'Delete key-less Daily columns that duplicate a keyed column',
+    async apply(api) {
+      const rows = await api.readRange(`${DAILY_TAB}!A1:ZZZ`)
+      const dupes = keylessDuplicateColumns(rows)
+      if (dupes.length > 0) await api.deleteColumns(DAILY_TAB, dupes)
+    },
+  },
+  {
+    version: 4,
+    description: 'Delete key-less Daily columns that share a header with a keyed column, even if values differ',
+    async apply(api) {
+      // The keyed column is the one the app reads, so it wins any disagreement.
+      const rows = await api.readRange(`${DAILY_TAB}!A1:ZZZ`)
+      const dupes = keylessDuplicateColumns(rows, false)
+      if (dupes.length > 0) await api.deleteColumns(DAILY_TAB, dupes)
     },
   },
 ]

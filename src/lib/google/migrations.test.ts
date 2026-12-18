@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MIGRATIONS,
+  keylessDuplicateColumns,
   SCHEMA_VERSION,
   parseVersion,
   pendingMigrations,
@@ -15,6 +16,7 @@ const fakeApi = (
 ): MigrationApi & { cells: Record<string, string>; tabs: string[] } => ({
   cells,
   tabs,
+  deleteColumns: async () => {},
   deleteTab: async (title) => {
     const i = tabs.indexOf(title)
     if (i !== -1) tabs.splice(i, 1)
@@ -68,6 +70,28 @@ describe('schema versions', () => {
     const api = fakeApi({ 'Daily!A2': 'date' })
     await runMigrations(0, api, async () => {})
     expect(api.cells['Daily!A2']).toBe('Key')
+  })
+
+  it('finds key-less columns that repeat a keyed one', () => {
+    const rows = [
+      ['Date', 'Steps', 'Sleep', 'Steps', 'Notes', 'Sleep'],
+      ['Key', '', '', 'abc', '', 'def'],
+      ['2026-01-01', 100, 7, 100, 'hi', 7],
+      ['2026-01-02', 200, 8, 200, '', ''],
+      ['2026-01-03', 300, 9, 999, '', 9],
+    ]
+    // Column 1 disagrees on 01-03 so it is kept; column 2 matches "Sleep" at 5; 4 has no twin.
+    expect(keylessDuplicateColumns(rows)).toEqual([2])
+  })
+
+  it('can prefer the keyed column even when values differ', () => {
+    const rows = [
+      ['Date', 'Steps', 'Steps'],
+      ['Key', '', 'abc'],
+      ['2026-01-01', 100, 999],
+    ]
+    expect(keylessDuplicateColumns(rows)).toEqual([])
+    expect(keylessDuplicateColumns(rows, false)).toEqual([1])
   })
 
   it('migration 2 deletes the old tab only when Daily has days', async () => {
