@@ -32,6 +32,8 @@ export type Choices = Record<string, string>
 export type ColumnKind = 'main' | 'last'
 
 export const DAILY_TAB = 'Daily'
+/** What row 2's first cell says. Older sheets said "date" (see DATE_KEY); migration 1 renames it. */
+export const KEY_LABEL = 'Key'
 export const DATE_KEY = 'date'
 export const DATE_LABEL = 'Date'
 const LAST_SUFFIX = '@last'
@@ -100,7 +102,7 @@ export function columnKey(itemId: string, choices: Choices | null, kind: ColumnK
 
 export function parseColumnKey(key: string): ColumnDef | null {
   let rest = key.trim()
-  if (rest === '' || rest === DATE_KEY) return null
+  if (rest === '' || rest === DATE_KEY || rest === KEY_LABEL) return null
   let kind: ColumnKind = 'main'
   if (rest.endsWith(LAST_SUFFIX)) {
     kind = 'last'
@@ -588,8 +590,8 @@ export function planDailyWrite(input: PlanInput): DailyPlan {
   const updates: RangeWrite[] = []
   const width = Math.max(headerLabels.length, headerKeys.length, 1)
   if (str(headerKeys[0]) === '') {
-    updates.push({ range: `${DAILY_TAB}!A1:A2`, values: [[DATE_LABEL], [DATE_KEY]] })
-    colOf.set(DATE_KEY, 0)
+    updates.push({ range: `${DAILY_TAB}!A1:A2`, values: [[DATE_LABEL], [KEY_LABEL]] })
+    colOf.set(KEY_LABEL, 0)
   }
 
   const fresh: DailyColumn[] = []

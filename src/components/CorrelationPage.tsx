@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
+  buildAllSeries,
   computeCorrelationMatrix,
   computeCorrelations,
   findingLabels,
@@ -66,8 +67,18 @@ export function CorrelationPage({ onNavigate }: { onNavigate: Navigate }) {
     [view, items, entries, settings],
   )
 
-  const trackedItems = new Set(entries.map((e) => e.itemId)).size
-  const trackedDays = new Set(entries.map((e) => e.date)).size
+  // Counted from daily series, not raw entries: an unmarked yes/no day is a real "no"
+  // but has no entry, so counting entries undercounts mostly-false yes/no items.
+  const { trackedItems, trackedDays } = useMemo(() => {
+    const itemIds = new Set<string>()
+    const days = new Set<string>()
+    for (const s of buildAllSeries(items, entries, settings)) {
+      if (s.key !== s.itemId || s.values.size === 0) continue
+      itemIds.add(s.itemId)
+      for (const d of s.values.keys()) days.add(d)
+    }
+    return { trackedItems: itemIds.size, trackedDays: days.size }
+  }, [items, entries, settings])
   const hasItems = items.some((i) => i.enabled)
   const filters = (['causal', 'same-day', 'groups'] as const).filter((f) =>
     results.some((r) => matchesFilter(r, f)),

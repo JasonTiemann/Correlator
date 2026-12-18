@@ -479,7 +479,7 @@ describe('planning a write', () => {
       columns: cols(boolItem),
       cells: [],
     })
-    expect(plan.updates[0]).toEqual({ range: `${T}!A1:A2`, values: [['Date'], ['date']] })
+    expect(plan.updates[0]).toEqual({ range: `${T}!A1:A2`, values: [['Date'], ['Key']] })
     expect(plan.updates[1].range).toBe(`${T}!B1:B2`)
   })
 

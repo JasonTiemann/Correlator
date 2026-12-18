@@ -14,6 +14,8 @@ import { parseCategories, parseChoices, serializeCategories } from '../categorie
 import { todayKey } from '../dates'
 import {
   DAILY_TAB,
+  DATE_LABEL,
+  KEY_LABEL,
   colLetter,
   dailyColumns,
   dayWritesToCells,
@@ -31,6 +33,14 @@ import {
   type HistoryFill,
 } from './dailySheet'
 import { apiFetch } from './http'
+import {
+  SCHEMA_VERSION,
+  VERSION_LABEL_RANGE,
+  VERSION_RANGE,
+  parseVersion,
+  runMigrations,
+  type MigrationApi,
+} from './migrations'
 
 export const SPREADSHEET_TITLE = 'Correlator Data'
 
@@ -57,7 +67,6 @@ export const SETTINGS_HEADERS = ['key', 'value'] as const
 
 /** The pre-`Daily` layout: one row per entry. Only read, once, to migrate it. */
 const LEGACY_ENTRIES_TAB = 'Entries'
-const LEGACY_ENTRIES_RETIRED = 'Entries (old)'
 const LEGACY_ENTRY_COLUMNS = 6
 
 type Row = Cell[]
@@ -299,7 +308,54 @@ export class SheetsStore {
     const store = new SheetsStore(created.spreadsheetId, SheetsStore.idMap(created.sheets))
     await store.writeHeaders(['Items', 'Settings'])
     await store.setUpDaily()
+    await store.saveSchemaVersion(SCHEMA_VERSION)
     return store
+  }
+
+  private async saveSchemaVersion(version: number): Promise<void> {
+    await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
+      body: {
+        valueInputOption: 'RAW',
+        data: [
+          { range: VERSION_LABEL_RANGE, values: [['schemaVersion']] },
+          { range: VERSION_RANGE, values: [[version]] },
+        ],
+      },
+    })
+  }
+
+  /** Brings an older spreadsheet's structure up to this app's version, one patch at a time. */
+  private async migrateSchema(): Promise<void> {
+    const api: MigrationApi = {
+      deleteTab: async (title) => {
+        const meta = await apiFetch<{ sheets: { properties: SheetProps }[] }>(
+          'core',
+          `${SHEETS}/${this.spreadsheetId}?fields=sheets.properties(sheetId,title)`,
+        )
+        const tab = meta.sheets.find((s) => s.properties.title === title)
+        if (!tab) return
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
+          body: { requests: [{ deleteSheet: { sheetId: tab.properties.sheetId } }] },
+        })
+      },
+      readRange: async (range) => {
+        const res = await apiFetch<ValueRange>(
+          'core',
+          `${SHEETS}/${this.spreadsheetId}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`,
+        )
+        return res.values ?? []
+      },
+      writeRange: async (range, values) => {
+        await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=RAW`, {
+          method: 'PUT',
+          body: { values },
+        })
+      },
+    }
+    const [[stored] = []] = await api.readRange(VERSION_RANGE)
+    const from = parseVersion(stored)
+    if (from >= SCHEMA_VERSION) return
+    await runMigrations(from, api, (v) => this.saveSchemaVersion(v))
   }
 
   private static idMap(sheets: { properties: { sheetId: number; title: string } }[]): Record<TabName, number> {
@@ -349,6 +405,7 @@ export class SheetsStore {
 
     const legacy = meta.sheets.find((s) => s.properties.title === LEGACY_ENTRIES_TAB)
     if (legacy) await store.migrateLegacyEntries(legacy.properties.sheetId)
+    await store.migrateSchema()
     return store
   }
 
@@ -366,7 +423,7 @@ export class SheetsStore {
     await apiFetch('core', `${SHEETS}/${this.spreadsheetId}/values:batchUpdate`, {
       body: {
         valueInputOption: 'RAW',
-        data: [{ range: `${DAILY_TAB}!A1:A2`, values: [['Date'], ['date']] }],
+        data: [{ range: `${DAILY_TAB}!A1:A2`, values: [[DATE_LABEL], [KEY_LABEL]] }],
       },
     })
     await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
@@ -648,8 +705,8 @@ export class SheetsStore {
 
   /**
    * Spreadsheets from before the `Daily` tab hold one row per entry on `Entries`.
-   * Folds them into `Daily` once, then renames that tab so it is neither read
-   * again nor lost. It is only run when `Daily` has no days yet.
+   * Folds them into `Daily` once, then deletes that tab. The fold is only done
+   * when `Daily` has no days yet.
    */
   private migrateLegacyEntries(legacySheetId: number): Promise<void> {
     return this.enqueue(async () => {
@@ -678,19 +735,10 @@ export class SheetsStore {
       }
       try {
         await apiFetch('core', `${SHEETS}/${this.spreadsheetId}:batchUpdate`, {
-          body: {
-            requests: [
-              {
-                updateSheetProperties: {
-                  properties: { sheetId: legacySheetId, title: LEGACY_ENTRIES_RETIRED },
-                  fields: 'title',
-                },
-              },
-            ],
-          },
+          body: { requests: [{ deleteSheet: { sheetId: legacySheetId } }] },
         })
       } catch {
-        /* e.g. a tab with that name exists; the data is already in Daily, so carry on */
+        /* The data is already in Daily; a leftover tab is only clutter, so carry on */
       }
     })
   }
