@@ -16,9 +16,9 @@ import {
 import {
   addDays,
   dayRange,
+  formatDayLabel,
   formatShortDate,
   formatTime,
-  parseDateKey,
   todayKey,
 } from '../lib/dates'
 import { useApp } from '../state/app'
@@ -28,7 +28,7 @@ import type { Entry, Item, Settings, UnitSystem } from '../types'
 type Range = 'today' | 'week' | 'month' | 'year' | 'all'
 
 const RANGES: { id: Range; label: string }[] = [
-  { id: 'today', label: 'Today' },
+  { id: 'today', label: 'Day' },
   { id: 'week', label: 'Week' },
   { id: 'month', label: 'Month' },
   { id: 'year', label: 'Year' },
@@ -153,39 +153,70 @@ function EmptyHistory() {
   )
 }
 
-/** What was logged today, item by item, with the individual entries so they can be removed. */
-function TodayView() {
+/** What was logged on a specific day (today by default), with entries removable inline. */
+function DayView() {
   const { items, grouped, settings, deleteEntries } = useApp()
   const today = todayKey()
+  const [date, setDate] = useState(today)
+  const isToday = date === today
 
   const logged = items
     .map((item) => ({
       item,
-      entries: grouped.get(item.id)?.get(today) ?? [],
-      scheduled: item.enabled ? scheduledValueForDate(item, today) : null,
+      entries: grouped.get(item.id)?.get(date) ?? [],
+      scheduled: item.enabled ? scheduledValueForDate(item, date) : null,
     }))
     .filter((row) => row.entries.length > 0 || row.scheduled !== null)
   const notYet = items.filter(
     (i) =>
       i.enabled &&
       i.source === 'manual' &&
-      !(grouped.get(i.id)?.get(today)?.length ?? 0) &&
-      scheduledValueForDate(i, today) === null,
+      !(grouped.get(i.id)?.get(date)?.length ?? 0) &&
+      scheduledValueForDate(i, date) === null,
   )
 
   return (
     <div className="stack">
-      <h2 className="section-title">
-        {parseDateKey(today).toLocaleDateString([], {
-          weekday: 'long',
-          month: 'long',
-          day: 'numeric',
-        })}
-      </h2>
+      <div className="date-nav">
+        <button
+          type="button"
+          className="btn icon"
+          onClick={() => setDate(addDays(date, -1))}
+          aria-label="Previous day"
+        >
+          ‹
+        </button>
+        <div className="date-label">
+          <strong>{formatDayLabel(date)}</strong>
+          <input
+            type="date"
+            value={date}
+            max={today}
+            onChange={(e) =>
+              e.target.value && setDate(e.target.value > today ? today : e.target.value)
+            }
+            aria-label="Pick a date"
+          />
+        </div>
+        <button
+          type="button"
+          className="btn icon"
+          onClick={() => setDate(addDays(date, 1))}
+          disabled={date >= today}
+          aria-label="Next day"
+        >
+          ›
+        </button>
+        {!isToday && (
+          <button type="button" className="btn small" onClick={() => setDate(today)}>
+            Today
+          </button>
+        )}
+      </div>
 
       {logged.length === 0 ? (
         <div className="card empty">
-          <h3>Nothing logged today</h3>
+          <h3>{isToday ? 'Nothing logged today' : 'Nothing logged on this day'}</h3>
           <p className="muted">Tap the + button to log something.</p>
         </div>
       ) : (
@@ -205,7 +236,7 @@ function TodayView() {
                     )}
                   </h3>
                   <strong className="item-summary">
-                    {formatItemValue(item, dailyValue(item, entries, today, settings), settings.unitSystem)}
+                    {formatItemValue(item, dailyValue(item, entries, date, settings), settings.unitSystem)}
                   </strong>
                 </div>
                 {item.source === 'manual' && (
@@ -213,7 +244,11 @@ function TodayView() {
                     {sorted.map((e) => (
                       <li key={e.id}>
                         <span className="entry-time">
-                          {item.type === 'boolean' ? 'Done' : formatTime(e.timestamp)}
+                          {item.type === 'boolean'
+                            ? (e.value ?? 1) > 0
+                              ? 'Done'
+                              : 'No'
+                            : formatTime(e.timestamp)}
                         </span>
                         {formatChoices(item, e.choices) && (
                           <span className="entry-choices">{formatChoices(item, e.choices)}</span>
@@ -240,7 +275,10 @@ function TodayView() {
       )}
 
       {notYet.length > 0 && (
-        <p className="muted small-text">Not logged yet today: {notYet.map((i) => i.name).join(', ')}</p>
+        <p className="muted small-text">
+          {isToday ? 'Not logged yet today:' : 'Not logged on this day:'}{' '}
+          {notYet.map((i) => i.name).join(', ')}
+        </p>
       )}
     </div>
   )
@@ -403,7 +441,7 @@ export function HistoryPage() {
       {items.length === 0 ? (
         <EmptyHistory />
       ) : range === 'today' ? (
-        <TodayView />
+        <DayView />
       ) : (
         <TrendView range={range} />
       )}
