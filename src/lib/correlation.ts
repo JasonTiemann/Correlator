@@ -239,8 +239,8 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
     if (!item.enabled) continue
     const byDate = grouped.get(item.id) ?? new Map<string, Entry[]>()
     const scheduled = hasSchedule(item)
-    // An unmarked yes/no day is a real "no", so these run from creation until today.
-    const runsToToday = scheduled || item.type === 'boolean'
+    // Unmarked yes/no and timestamp days mean false / 0, so they run from creation until today.
+    const runsToToday = scheduled || item.type === 'boolean' || item.type === 'timestamp'
     if (byDate.size === 0 && !runsToToday) continue
 
     const dates = [...byDate.keys()].sort()

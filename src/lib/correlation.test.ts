@@ -419,12 +419,19 @@ describe('computeCorrelations: within-hours triggers', () => {
   })
 
   it('does not call a fixed daily routine a trigger', () => {
-    const coffee = makeItem({ id: 'coffee', name: 'Coffee', type: 'timestamp' })
-    const headache = makeItem({ id: 'headache', name: 'Headache', type: 'timestamp' })
+    const start = addDays(todayKey(), -39)
+    const created = `${start}T00:00:00.000Z`
+    const coffee = makeItem({ id: 'coffee', name: 'Coffee', type: 'timestamp', createdAt: created })
+    const headache = makeItem({
+      id: 'headache',
+      name: 'Headache',
+      type: 'timestamp',
+      createdAt: created,
+    })
     const rand = seededRandom(55)
     const entries: Entry[] = []
     for (let i = 0; i < 40; i++) {
-      const date = addDays('2026-05-01', i)
+      const date = addDays(start, i)
       // Both happen at the same clock time whenever they happen, but independently of each other.
       if (rand() < 0.6) entries.push(makeEntry('coffee', date, null, {}, 8 * 60))
       if (rand() < 0.6) entries.push(makeEntry('headache', date, null, {}, 10 * 60))
@@ -544,6 +551,18 @@ describe('buildAllSeries: yes/no items', () => {
   it('still includes a yes/no item that has never been marked', () => {
     const item = makeItem({ id: 'b', name: 'Walked', type: 'boolean' })
     expect(buildAllSeries([item], [], DEFAULT_SETTINGS)).toHaveLength(1)
+  })
+
+  it('counts unmarked timestamp days as 0 from creation until today', () => {
+    const created = '2026-03-05T12:00:00.000Z'
+    const item = makeItem({ id: 't', name: 'Coffee', type: 'timestamp', createdAt: created })
+    const series = buildAllSeries([item], [makeEntry('t', '2026-03-08', null)], DEFAULT_SETTINGS)
+    const s = series.find((x) => x.key === 't')!
+    expect(s.values.has('2026-03-04')).toBe(false)
+    expect(s.values.get('2026-03-05')).toBe(0)
+    expect(s.values.get('2026-03-08')).toBe(1)
+    expect(s.values.get('2026-03-09')).toBe(0)
+    expect(s.lastDate).toBe(todayKey())
   })
 
   it('ignores entries dated after today', () => {

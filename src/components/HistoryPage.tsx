@@ -167,10 +167,12 @@ function DayView() {
       scheduled: item.enabled ? scheduledValueForDate(item, date) : null,
     }))
     .filter((row) => row.entries.length > 0 || row.scheduled !== null)
+  // Unmarked boolean/timestamp items default to false/0, so only value items can be missing.
   const notYet = items.filter(
     (i) =>
       i.enabled &&
       i.source === 'manual' &&
+      i.type === 'value' &&
       !(grouped.get(i.id)?.get(date)?.length ?? 0) &&
       scheduledValueForDate(i, date) === null,
   )

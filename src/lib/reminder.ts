@@ -15,8 +15,11 @@ export function reminderMinutes(time: string): number {
 }
 
 /**
- * Enabled manual items that have neither an entry logged on `date` nor a
+ * Enabled manual value items that have neither an entry logged on `date` nor a
  * weekday schedule providing a default value for `date`.
+ *
+ * Unmarked boolean and timestamp items default to false / 0, so they are never
+ * considered missing.
  */
 export function missingItemsForDate(
   items: Item[],
@@ -27,6 +30,7 @@ export function missingItemsForDate(
     (item) =>
       item.enabled &&
       item.source === 'manual' &&
+      item.type === 'value' &&
       (grouped.get(item.id)?.get(date)?.length ?? 0) === 0 &&
       scheduledValueForDate(item, date) === null,
   )

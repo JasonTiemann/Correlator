@@ -46,13 +46,15 @@ describe('reminder time helpers', () => {
 })
 
 describe('missingItemsForDate', () => {
-  it('returns only enabled manual items without entries or schedules for the date', () => {
+  it('returns only enabled manual value items without entries or schedules for the date', () => {
     // 2026-03-10 is Tuesday (day 2).
     const date = '2026-03-10'
     const items = [
       makeItem({ id: 'a', name: 'Energy' }),
       makeItem({ id: 'b', name: 'Mood' }),
       makeItem({ id: 'c', name: 'Work', type: 'boolean', schedule: { 2: 1 } }),
+      makeItem({ id: 'f', name: 'Meditated', type: 'boolean' }),
+      makeItem({ id: 'g', name: 'Coffee', type: 'timestamp' }),
       makeItem({ id: 'd', name: 'Steps', source: 'health' }),
       makeItem({ id: 'e', name: 'Paused', enabled: false }),
     ]
