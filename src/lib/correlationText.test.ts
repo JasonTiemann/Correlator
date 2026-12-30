@@ -98,4 +98,30 @@ describe('describeFinding', () => {
     )
     expect(text).toBe('Later Coffee (time) tends to be followed 1 day later by lower Sleep.')
   })
+
+  it('formats sub-hour trigger windows in minutes', () => {
+    const text = describeFinding(
+      {
+        kind: 'trigger',
+        id: 'coffee=>headache@30m',
+        cause: makeSeries('coffee', 'Coffee', 'count'),
+        effect: makeSeries('headache', 'Headache', 'count'),
+        windowMinutes: 30,
+        triggerRate: 0.75,
+        precursorRate: 0.8,
+        causeEvents: 12,
+        effectEvents: 10,
+        lift: 3.2,
+        pValue: 0.001,
+        qValue: 0.004,
+        confidence: 'very likely',
+        sampleSize: 30,
+        strength: 'strong',
+        score: 0.8,
+        sign: 1,
+      },
+      'metric',
+    )
+    expect(text).toContain('within 30 min')
+  })
 })

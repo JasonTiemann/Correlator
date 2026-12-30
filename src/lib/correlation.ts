@@ -25,6 +25,8 @@ export const SMALL_SAMPLE_DAYS = 20
 /** A yes/no split needs at least this many days on its smaller side to say anything. */
 export const MIN_SPLIT_DAYS = 3
 export const TRIGGER_WINDOW_MINUTES = 180
+/** Candidate within-day trigger windows (minutes): 30m, 1h, 2h, 3h, 6h, 12h. */
+export const TRIGGER_WINDOWS_MINUTES = [30, 60, 120, 180, 360, 720] as const
 export const MIN_TRIGGER_EVENTS = 5
 export const MIN_TRIGGER_LIFT = 1.5
 export const MIN_TRIGGER_RATE = 0.3
@@ -47,7 +49,7 @@ const SINGLE_EVENT_SHARE = 0.8
  * timeOfDay (minutes after midnight of a timestamp item's first/last event).
  */
 export type SeriesKind = 'binary' | 'count' | 'continuous' | 'bounded' | 'timeOfDay'
-export type TimeFeature = 'first' | 'last' | 'time'
+export type TimeFeature = 'first' | 'last' | 'time' | 'any' | 'gap' | 'span'
 
 export interface Series {
   /** Unique key: item.id, `${item.id}::${category}::${option}` for a breakdown, `${item.id}@first` etc. for a time. */
@@ -201,6 +203,73 @@ function timesByDate(byDate: Map<string, Entry[]>, breakdown: Breakdown | null) 
   return out
 }
 
+/** Binary presence series (days with vs without the activity) when count isn't already 0/1. */
+function presenceSeries(base: Series): Series | null {
+  let hasMulti = false
+  let withDays = 0
+  const values = new Map<string, number>()
+  for (const [date, count] of base.values) {
+    if (count > 1) hasMulti = true
+    if (count > 0) withDays++
+    values.set(date, count > 0 ? 1 : 0)
+  }
+  const withoutDays = values.size - withDays
+  if (!hasMulti || withDays < MIN_SPLIT_DAYS || withoutDays < MIN_SPLIT_DAYS) return null
+  return {
+    ...base,
+    key: `${base.itemId}@any`,
+    label: `${base.itemName} (any)`,
+    kind: 'binary',
+    unit: '',
+    timeFeature: 'any',
+    values,
+    times: null,
+  }
+}
+
+/** Average minutes between consecutive events on multi-event days. */
+function gapSeries(base: Series, times: Map<string, number[]>): Series | null {
+  const values = new Map<string, number>()
+  for (const [date, t] of times) {
+    if (t.length < 2) continue
+    const gaps = t.length - 1
+    values.set(date, (t[t.length - 1] - t[0]) / gaps)
+  }
+  if (values.size < MIN_CORRELATION_DAYS) return null
+  return {
+    ...base,
+    key: `${base.itemId}@gap`,
+    label: `${base.itemName} (time between)`,
+    kind: 'continuous',
+    unit: 'min',
+    timeFeature: 'gap',
+    values,
+    times: null,
+  }
+}
+
+/** Elapsed minutes from first to last event on days with 2+ events (only when 3+ occurs). */
+function spanSeries(base: Series, times: Map<string, number[]>): Series | null {
+  let hasThree = false
+  const values = new Map<string, number>()
+  for (const [date, t] of times) {
+    if (t.length < 2) continue
+    if (t.length >= 3) hasThree = true
+    values.set(date, t[t.length - 1] - t[0])
+  }
+  if (!hasThree || values.size < MIN_CORRELATION_DAYS) return null
+  return {
+    ...base,
+    key: `${base.itemId}@span`,
+    label: `${base.itemName} (duration)`,
+    kind: 'continuous',
+    unit: 'min',
+    timeFeature: 'span',
+    values,
+    times: null,
+  }
+}
+
 /** First/last clock-time series for a timestamp item; one "time" series when it is logged once a day. */
 function timeOfDaySeries(base: Series, times: Map<string, number[]>): Series[] {
   if (times.size < MIN_CORRELATION_DAYS) return []
@@ -298,7 +367,15 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
       })
     }
 
-    if (base.times) out.push(...timeOfDaySeries(base, base.times))
+    if (base.times) {
+      out.push(...timeOfDaySeries(base, base.times))
+      const any = presenceSeries(base)
+      if (any) out.push(any)
+      const gap = gapSeries(base, base.times)
+      if (gap) out.push(gap)
+      const span = spanSeries(base, base.times)
+      if (span) out.push(span)
+    }
   }
 
   return out
@@ -768,6 +845,7 @@ function triggerFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): 
   interface Test {
     cause: Track
     effect: Track
+    windowMinutes: number
     days: number
     stats: NonNullable<ReturnType<typeof eventCoincidence>>
     q: number
@@ -781,24 +859,28 @@ function triggerFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): 
       const to = Math.min(cause.lastIndex, effect.lastIndex)
       if (to - from + 1 < MIN_CORRELATION_DAYS) continue
       const days = Array.from({ length: to - from + 1 }, (_, i) => from + i)
-      const stats = eventCoincidence(
-        timesOf.get(cause) ?? new Map(),
-        timesOf.get(effect) ?? new Map(),
-        days,
-        TRIGGER_WINDOW_MINUTES,
-        hashSeed(`${cause.series.key}=>${effect.series.key}`),
-      )
-      if (!stats || stats.causeEvents < MIN_TRIGGER_EVENTS || stats.effectEvents < MIN_TRIGGER_EVENTS) {
-        continue
+      const causeTimes = timesOf.get(cause) ?? new Map()
+      const effectTimes = timesOf.get(effect) ?? new Map()
+      for (const windowMinutes of TRIGGER_WINDOWS_MINUTES) {
+        const stats = eventCoincidence(
+          causeTimes,
+          effectTimes,
+          days,
+          windowMinutes,
+          hashSeed(`${cause.series.key}=>${effect.series.key}@${windowMinutes}m`),
+        )
+        if (!stats || stats.causeEvents < MIN_TRIGGER_EVENTS || stats.effectEvents < MIN_TRIGGER_EVENTS) {
+          continue
+        }
+        tests.push({ cause, effect, windowMinutes, days: days.length, stats, q: 1 })
       }
-      tests.push({ cause, effect, days: days.length, stats, q: 1 })
     }
   }
 
   const qs = benjaminiHochberg(tests.map((t) => t.stats.pValue))
   tests.forEach((t, k) => (t.q = qs[k]))
 
-  // One finding per unordered pair: the better-supported direction.
+  // One finding per unordered pair: lowest q, highest lift, then shortest (most specific) window.
   const best = new Map<string, Test>()
   for (const t of tests) {
     const s = t.stats
@@ -808,18 +890,23 @@ function triggerFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): 
     if (Math.max(triggerRate, precursorRate) < MIN_TRIGGER_RATE) continue
     const key = correlationPairKey(t.cause.series.key, t.effect.series.key)
     const prev = best.get(key)
-    if (!prev || t.q < prev.q || (t.q === prev.q && s.lift > prev.stats.lift)) best.set(key, t)
+    const better =
+      !prev ||
+      t.q < prev.q ||
+      (t.q === prev.q && s.lift > prev.stats.lift) ||
+      (t.q === prev.q && s.lift === prev.stats.lift && t.windowMinutes < prev.windowMinutes)
+    if (better) best.set(key, t)
   }
 
-  return [...best.values()].map(({ cause, effect, days, stats: s, q }) => {
+  return [...best.values()].map(({ cause, effect, windowMinutes, days, stats: s, q }) => {
     const triggerRate = s.triggered / s.causeEvents
     const precursorRate = s.coincidences / s.effectEvents
     return {
       kind: 'trigger',
-      id: `${cause.series.key}=>${effect.series.key}@${TRIGGER_WINDOW_MINUTES}m`,
+      id: `${cause.series.key}=>${effect.series.key}@${windowMinutes}m`,
       cause: cause.series,
       effect: effect.series,
-      windowMinutes: TRIGGER_WINDOW_MINUTES,
+      windowMinutes,
       triggerRate,
       precursorRate,
       causeEvents: s.causeEvents,
@@ -950,22 +1037,47 @@ const itemPairKey = (a: Series, b: Series) => [a.itemId, b.itemId].sort().join('
  */
 function collapseTimeVariants(pairs: PairFinding[], triggers: TriggerFinding[]): PairFinding[] {
   const triggered = new Set(triggers.map((t) => itemPairKey(t.cause, t.effect)))
-  const best = new Map<string, PairFinding>()
+  const bestTime = new Map<string, PairFinding>()
+  const bestCountOrAny = new Map<string, PairFinding>()
+  const bestGapOrSpan = new Map<string, PairFinding>()
   const out: PairFinding[] = []
-  for (const f of pairs) {
-    const timeSides = Number(f.cause.kind === 'timeOfDay') + Number(f.effect.kind === 'timeOfDay')
-    if (timeSides === 0) {
-      out.push(f)
-      continue
-    }
-    const key = itemPairKey(f.cause, f.effect)
-    if (timeSides === 2 && f.lagDays === 0 && triggered.has(key)) continue
-    const kept = best.get(key)
+
+  const keepBetter = (map: Map<string, PairFinding>, key: string, f: PairFinding) => {
+    const kept = map.get(key)
     if (!kept || f.score > kept.score || (f.score === kept.score && f.qValue < kept.qValue)) {
-      best.set(key, f)
+      map.set(key, f)
     }
   }
-  return [...out, ...best.values()]
+
+  for (const f of pairs) {
+    const key = itemPairKey(f.cause, f.effect)
+    const timeSides = Number(f.cause.kind === 'timeOfDay') + Number(f.effect.kind === 'timeOfDay')
+    if (timeSides > 0) {
+      if (timeSides === 2 && f.lagDays === 0 && triggered.has(key)) continue
+      keepBetter(bestTime, key, f)
+      continue
+    }
+    const isGapOrSpan =
+      f.cause.timeFeature === 'gap' ||
+      f.cause.timeFeature === 'span' ||
+      f.effect.timeFeature === 'gap' ||
+      f.effect.timeFeature === 'span'
+    if (isGapOrSpan) {
+      keepBetter(bestGapOrSpan, key, f)
+      continue
+    }
+    const isCountOrAny =
+      f.cause.kind === 'count' ||
+      f.cause.timeFeature === 'any' ||
+      f.effect.kind === 'count' ||
+      f.effect.timeFeature === 'any'
+    if (isCountOrAny && f.cause.breakdown === null && f.effect.breakdown === null) {
+      keepBetter(bestCountOrAny, key, f)
+      continue
+    }
+    out.push(f)
+  }
+  return [...out, ...bestCountOrAny.values(), ...bestGapOrSpan.values(), ...bestTime.values()]
 }
 
 /**

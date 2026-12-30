@@ -565,6 +565,36 @@ describe('buildAllSeries: yes/no items', () => {
     expect(s.lastDate).toBe(todayKey())
   })
 
+  it('derives presence (@any), time between (@gap), and duration (@span) for multi-event timestamp items', () => {
+    const start = addDays(todayKey(), -13)
+    const item = makeItem({
+      id: 'meal',
+      name: 'Meal',
+      type: 'timestamp',
+      createdAt: `${start}T00:00:00.000Z`,
+    })
+    const entries: Entry[] = []
+    for (let i = 0; i < 8; i++) {
+      const date = addDays(start, i)
+      // 3 events: 08:00, 12:00, 18:00 -> span 600 min, avg gap 300 min
+      entries.push(makeEntry('meal', date, null, {}, 8 * 60))
+      entries.push(makeEntry('meal', date, null, {}, 12 * 60))
+      entries.push(makeEntry('meal', date, null, {}, 18 * 60))
+    }
+    const series = buildAllSeries([item], entries, DEFAULT_SETTINGS)
+    const any = series.find((x) => x.key === 'meal@any')
+    const gap = series.find((x) => x.key === 'meal@gap')
+    const span = series.find((x) => x.key === 'meal@span')
+
+    expect(any?.kind).toBe('binary')
+    expect(any?.values.get(start)).toBe(1)
+    expect(any?.values.get(addDays(start, 9))).toBe(0)
+    expect(gap?.values.get(start)).toBe(300)
+    expect(gap?.unit).toBe('min')
+    expect(span?.values.get(start)).toBe(600)
+    expect(span?.unit).toBe('min')
+  })
+
   it('ignores entries dated after today', () => {
     const tomorrow = addDays(todayKey(), 1)
     const item = makeItem({ id: 'v', name: 'Energy' })

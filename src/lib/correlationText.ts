@@ -65,11 +65,16 @@ function describePair(f: PairFinding, unitSystem: UnitSystem): string {
   return `${capitalize(more(f.cause))} ${f.cause.label} goes with ${effectWord} ${f.effect.label} on the same day.`
 }
 
+function formatWindow(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`
+  return `${formatNumber(minutes / 60, 1)} h`
+}
+
 function describeTrigger(f: TriggerFinding): string {
-  const hours = formatNumber(f.windowMinutes / 60, 1)
+  const window = formatWindow(f.windowMinutes)
   return (
-    `${percent(f.triggerRate)} of ${f.cause.label} events were followed by ${f.effect.label} within ${hours} h, ` +
-    `and ${percent(f.precursorRate)} of ${f.effect.label} events came within ${hours} h after ${f.cause.label}. ` +
+    `${percent(f.triggerRate)} of ${f.cause.label} events were followed by ${f.effect.label} within ${window}, ` +
+    `and ${percent(f.precursorRate)} of ${f.effect.label} events came within ${window} after ${f.cause.label}. ` +
     `That is ${formatNumber(f.lift, 1)}× what unrelated days would give.`
   )
 }
