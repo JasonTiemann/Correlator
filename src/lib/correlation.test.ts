@@ -595,6 +595,33 @@ describe('buildAllSeries: yes/no items', () => {
     expect(span?.unit).toBe('min')
   })
 
+  it('computes 3-day, 5-day, and 7-day rolling event counts for timestamp items', () => {
+    const start = addDays(todayKey(), -19)
+    const item = makeItem({
+      id: 'tea',
+      name: 'Tea',
+      type: 'timestamp',
+      createdAt: `${start}T00:00:00.000Z`,
+    })
+    const entries: Entry[] = []
+    for (let i = 0; i < 10; i++) {
+      const date = addDays(start, i)
+      // 2 events on day i for the first 10 days -> 3d sum = 6, 5d sum = 10, 7d sum = 14
+      entries.push(makeEntry('tea', date, null, {}, 9 * 60))
+      entries.push(makeEntry('tea', date, null, {}, 15 * 60))
+    }
+    const series = buildAllSeries([item], entries, DEFAULT_SETTINGS)
+    const sum3 = series.find((x) => x.key === 'tea@sum3d')
+    const sum5 = series.find((x) => x.key === 'tea@sum5d')
+    const sum7 = series.find((x) => x.key === 'tea@sum7d')
+
+    expect(sum3?.values.get(addDays(start, 6))).toBe(6)
+    expect(sum5?.values.get(addDays(start, 6))).toBe(10)
+    expect(sum7?.values.get(addDays(start, 6))).toBe(14)
+    expect(sum3?.label).toBe('Tea (3-day total)')
+    expect(sum7?.label).toBe('Tea (7-day total)')
+  })
+
   it('ignores entries dated after today', () => {
     const tomorrow = addDays(todayKey(), 1)
     const item = makeItem({ id: 'v', name: 'Energy' })
@@ -673,9 +700,16 @@ describe('computeCorrelationMatrix', () => {
 
 describe('computeCorrelations: de-duplication', () => {
   it('keeps one clock-time variant per item pair and lets triggers explain same-day times', () => {
-    const coffee = makeItem({ id: 'coffee', name: 'Coffee', type: 'timestamp' })
-    const headache = makeItem({ id: 'headache', name: 'Headache', type: 'timestamp' })
-    const sleep = makeItem({ id: 'sleep', name: 'Sleep score', source: 'health' })
+    const start = '2026-10-01'
+    const created = `${start}T00:00:00.000Z`
+    const coffee = makeItem({ id: 'coffee', name: 'Coffee', type: 'timestamp', createdAt: created })
+    const headache = makeItem({
+      id: 'headache',
+      name: 'Headache',
+      type: 'timestamp',
+      createdAt: created,
+    })
+    const sleep = makeItem({ id: 'sleep', name: 'Sleep score', source: 'health', createdAt: created })
     const rand = seededRandom(7)
     const entries: Entry[] = []
     let lastCoffee = 600

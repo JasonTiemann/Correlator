@@ -19,7 +19,11 @@ export const MIN_CORRELATION_DAYS = 7
 export const MIN_ABS_R = 0.3
 /** Benjamini-Hochberg false discovery rate, applied within each family of tests. */
 export const MAX_Q_VALUE = 0.1
-export const MAX_LAG_DAYS = 3
+export const MAX_LAG_DAYS = 7
+/** Lag windows (days) tested for delayed cause -> effect pairs: 1d, 2d, 3d, 5d, and 1 week. */
+export const LAG_DAYS = [1, 2, 3, 5, 7] as const
+/** Multi-day rolling event-count windows (days) for timestamp items. */
+export const COUNT_WINDOWS_DAYS = [3, 5, 7] as const
 /** Below this many days an analytic p-value must also pass a permutation test (Bishara & Hittner). */
 export const SMALL_SAMPLE_DAYS = 20
 /** A yes/no split needs at least this many days on its smaller side to say anything. */
@@ -49,7 +53,7 @@ const SINGLE_EVENT_SHARE = 0.8
  * timeOfDay (minutes after midnight of a timestamp item's first/last event).
  */
 export type SeriesKind = 'binary' | 'count' | 'continuous' | 'bounded' | 'timeOfDay'
-export type TimeFeature = 'first' | 'last' | 'time' | 'any' | 'gap' | 'span'
+export type TimeFeature = 'first' | 'last' | 'time' | 'any' | 'gap' | 'span' | 'sum3d' | 'sum5d' | 'sum7d'
 
 export interface Series {
   /** Unique key: item.id, `${item.id}::${category}::${option}` for a breakdown, `${item.id}@first` etc. for a time. */
@@ -270,6 +274,34 @@ function spanSeries(base: Series, times: Map<string, number[]>): Series | null {
   }
 }
 
+/** Multi-day rolling event counts (how many times the action happened over 3, 5, or 7 days). */
+function rollingCountSeries(base: Series): Series[] {
+  const span = dayRange(base.firstDate, base.lastDate)
+  const out: Series[] = []
+  for (const w of COUNT_WINDOWS_DAYS) {
+    if (span.length < w + MIN_CORRELATION_DAYS - 1) continue
+    const values = new Map<string, number>()
+    let running = 0
+    for (let i = 0; i < span.length; i++) {
+      running += base.values.get(span[i]) ?? 0
+      if (i >= w) running -= base.values.get(span[i - w]) ?? 0
+      if (i >= w - 1) values.set(span[i], running)
+    }
+    const feature = `sum${w}d` as TimeFeature
+    out.push({
+      ...base,
+      key: `${base.itemId}@${feature}`,
+      label: `${base.itemName} (${w}-day total)`,
+      kind: 'count',
+      timeFeature: feature,
+      firstDate: span[w - 1],
+      values,
+      times: null,
+    })
+  }
+  return out
+}
+
 /** First/last clock-time series for a timestamp item; one "time" series when it is logged once a day. */
 function timeOfDaySeries(base: Series, times: Map<string, number[]>): Series[] {
   if (times.size < MIN_CORRELATION_DAYS) return []
@@ -375,6 +407,7 @@ export function buildAllSeries(items: Item[], entries: Entry[], settings: Settin
       if (gap) out.push(gap)
       const span = spanSeries(base, base.times)
       if (span) out.push(span)
+      out.push(...rollingCountSeries(base))
     }
   }
 
@@ -716,7 +749,7 @@ interface PairCandidate {
 function pairFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): PairFinding[] {
   const candidates: PairCandidate[] = []
   const family: LagStat[] = []
-  const lags = Array.from({ length: MAX_LAG_DAYS }, (_, i) => i + 1)
+  const lags = LAG_DAYS
 
   for (let i = 0; i < tracks.length; i++) {
     for (let j = i + 1; j < tracks.length; j++) {
@@ -750,7 +783,7 @@ function pairFindings(tracks: Track[], grid: Grid, disallowed: Set<string>): Pai
     const bestLag = (cause: Track, effect: Track, stats: (LagStat | null)[]) => {
       let best: { lag: number; stat: LagStat } | null = null
       stats.forEach((stat, k) => {
-        const lag = k + 1
+        const lag = lags[k]
         if (!isViable(stat)) return
         if (best && Math.abs(stat.r) <= Math.abs(best.stat.r)) return
         if (!survivesPrewhitening(cause, effect, lag, stat.r)) return
@@ -1053,7 +1086,7 @@ function collapseTimeVariants(pairs: PairFinding[], triggers: TriggerFinding[]):
     const key = itemPairKey(f.cause, f.effect)
     const timeSides = Number(f.cause.kind === 'timeOfDay') + Number(f.effect.kind === 'timeOfDay')
     if (timeSides > 0) {
-      if (timeSides === 2 && f.lagDays === 0 && triggered.has(key)) continue
+      if (triggered.has(key)) continue
       keepBetter(bestTime, key, f)
       continue
     }
